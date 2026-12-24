@@ -1,4 +1,4 @@
-# ModelView Studio 架构（V0.1 / V0.2 / V0.3 / V0.4 / V0.5 / V0.6）
+# ModelView Studio 架构（V0.1–V1.0）
 
 ## 1. 一图看懂数据链路
 
@@ -296,11 +296,55 @@ Model IR、`getVisibleNodeIds` 和 `buildVisibleEdges` —— 2D 与 3D 的可�
 - **生命周期**：渲染器、CSS2D 渲染器、raycast 监听与 `requestAnimationFrame` 在组件卸载时
   停止并 `dispose` geometry/material；StrictMode 二次挂载也会重新初始化相机。
 
+### 5.3 模型对比、差异叠加与导出（V0.7 / V1.0）
+
+**差异引擎**在 [frontend/src/lib/modelDiff.ts](../frontend/src/lib/modelDiff.ts)：
+
+1. 先按 node id 做 exact match；同 id 节点比较 `name`、`op_type`、`category`、`kind`、
+   inputs / outputs 的 dtype+shape 签名、`parameters.total` 与 attributes，有变化即 `modified`。
+2. 剩余节点按相似度贪心匹配：同 kind、同 op_type、同 category、同输入/输出签名、同参数量、
+   父节点已配对、名称 token 相似度加权。只有 `score≥0.80`、名称相似度≥0.35 且相对左右候选
+   都有 0.06 以上 margin 才按「模糊匹配」接受；否则把最佳候选标为 `uncertain` 并记入
+   `uncertainPairs`，绝不强行当新增+删除。剩余左→removed、右→added。
+3. 连接比较先把左右端点经节点配对映射到同侧 id，再按 `source→target + tensor + ports`
+   签名匹配；端点相同但 tensor/port 改的是 `modified`，只在一侧的分别 added/removed。
+   removed/added 的 React key 加 `left:` / `right:` 前缀，避免两侧相同数字 id 冲突。
+4. `buildModelDiff` 输出 `summary.nodes/edges` 计数、`uncertainPairs` 以及
+   byLeftId/byRightId 状态映射。`buildDiffOverlay(left,right,diff)` 以右模型为基准，
+   把左侧 removed 节点以 ghost 加进联合图，同时保留右模型节点标识；返回
+   `{nodeStatus, edgeStatus}`。可见边由 `buildVisibleEdges` 聚合为 `ve:<source>→<target>`，
+   故 `projectVisibleEdgeStatus` 将所有原始边的状态投影到当前展开状态的可见边（一个可见边
+   聚合到多种变化时标 `modified`），2D 与 3D 用同一份投影。
+
+**对比页**在 [ModelComparePage.tsx](../frontend/src/pages/ModelComparePage.tsx)：
+`/compare?left=ID&right=ID` 同时拉两个 `getModelIR`，并在 `listModelTraces` 后取最新
+completed Trace 的 `flops_estimate`。指标表逐项比较：层数（`category=block` 的 module 数，
+若为 0 则顶层 module 数）、总参数量、输入/输出 dtype+shape、估算 FLOPs（Δ 标 ESTIMATED）。
+2D GraphCanvas 与 3D ThreeStructureScene 均新增可选 `diff` prop：节点 diff 状态注入节点 data
+/ 标签 dataset，边按 added/removed/modified/uncertain 变色；3D 在 quiet 模式下仍显示有差异的
+detail 标签。默认只展开顶层 module，(`展开全部模块`) 后可核对嵌套差异；2D/3D 使用同一
+Zustand expandedModules/selectedNodeId。`projectVisibleEdgeStatus` 同时被 SVG 导出复用。
+
+**导出**在 [modelExport.ts](../frontend/src/lib/modelExport.ts)：`buildStructureSvg` 复用
+`layoutFlowGraph` 的当前可见布局生成自包含 SVG（节点、bezier 有向边、title、legend、
+optional diff overlay）；`svgToPngBlob` 把 SVG 画到 Canvas 再 `toBlob('image/png')`，输出
+1.5× 位图。`validateExportRoundTrip` 做 JSON parse、Node/edge/summary/parameter 数量不变量
+检查和逐字段 deep-equality；失败时拒绝下载。**工作区快照**在
+[workspacePersistence.ts](../frontend/src/lib/workspacePersistence.ts)：
+`{schema_version:1, saved_at, model:{id,name,version,framework}, view, selected_node_id,
+layout:{expanded_modules}}` 写入 `localStorage['modelview.workspace.v1:<modelId>']`。
+`planWorkspaceRestore` 严格比对 model id+version，过滤已失效的 module id/node id，并拒绝
+把 Trace 视图恢复给不支持 Trace 的 ONNX 模型。工具栏
+**[WorkspaceToolbar.tsx](../frontend/src/components/WorkspaceToolbar.tsx)** 提供
+SVG/PNG/JSON、保存、恢复按钮。
+部署与全新数据目录验收步骤见 [deployment.md](deployment.md)。
+
 ## 6. HTTP API 与持久化
 
 - 元数据：`data/modelview.sqlite3`（WAL，表 `models`，含 `artifacts_json` 文件清单）。
 - 每个模型：`data/models/<model_id>/model.onnx` 或 PyTorch 的 `model.py` + `config.json` +
   `weights.safetensors` / `weights.pt`，以及 `ir.json`。
+- 每个成功的 Trace 另有 `data/models/<model_id>/traces/<trace_id>.json`（见 §4.1）。
 - 错误响应固定为 `{error: {code, message}, request_id}`；`X-Request-ID` 透传或生成，
   请求日志以同一 rid 记录状态、耗时和路径。
 - 上传验证文件名后缀、空文件、最大字节数；worker 对无效 ONNX、超时、过大模型返回明确错误码。
@@ -313,4 +357,7 @@ Model IR、`getVisibleNodeIds` 和 `buildVisibleEdges` —— 2D 与 3D 的可�
   后续 3D 效果可替换 `modelScene3D.ts` 的布局或 `ThreeStructureScene` 的渲染层而不改解析器。
 - **Trace（V0.4 / V0.5，已实现）**：单独的 `traces/<id>.json` 与 `TraceRun` schema；
   后续可把真实输入值/更丰富执行数据放入独立运行记录，不要把运行 Shape 写回静态 IR。
-- **对比（V0.7）**：在 IR 上做节点匹配与差异，2D/3D 共用差异集合。
+- **对比（V0.7，已实现）**：`modelDiff.ts` 的节点匹配 / edge 分类 / 不确定对和
+  `DiffOverlay`；2D 的 GraphCanvas 与 3D 的 ThreeStructureScene 都只消费这一份 overlay。
+- **发布（V1.0，已实现）**：`modelExport.ts` 的 SVG/PNG/IR JSON 校验与
+  `workspacePersistence.ts` 的 localStorage 快照；部署边界见 `deployment.md`。

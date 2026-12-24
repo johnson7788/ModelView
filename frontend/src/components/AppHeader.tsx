@@ -25,6 +25,7 @@ export function AppHeader() {
 
   const exploreActive =
     location.pathname === '/library' || location.pathname.startsWith('/models/');
+  const compareActive = location.pathname === '/compare';
 
   function handleSearch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -58,15 +59,15 @@ export function AppHeader() {
           <Network size={17} strokeWidth={2} />
           模型探索
         </Link>
-        <button
-          type="button"
-          className="nv-nav__item"
-          onClick={() => showUpcoming('模型对比')}
-          title="模型对比将在 V0.7 开放"
+        <Link
+          to="/compare"
+          className={`nv-nav__item ${compareActive ? 'is-active' : ''}`}
+          aria-current={compareActive ? 'page' : undefined}
+          title="同时对比两个模型或版本"
         >
           <GitCompareArrows size={17} strokeWidth={2} />
           模型对比
-        </button>
+        </Link>
         <button
           type="button"
           className="nv-nav__item"

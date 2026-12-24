@@ -1,6 +1,6 @@
 # ModelView Studio
 
-**AI 模型结构可视化与交互分析平台 · V0.1 / V0.2 / V0.3 / V0.4 / V0.5 / V0.6**
+**AI 模型结构可视化与交互分析平台 · V0.1–V1.0**
 
 把一次真实的 ONNX 或 PyTorch 解析变成可查询、可拆解、可定位的霓虹结构工作台：从输入张量到预测头，
 每一层都来自文件里的节点与连接，而不是手绘的示意图。界面按提供的
@@ -8,9 +8,9 @@
 
 ![模型工作区：Transformer 结构概览](docs/model-workspace.png)
 
-> 当前完成 [todo.md](todo.md) 的 **V0.1 到 V0.6 共 60 / 70（85.7%）**，包括 V0.4/V0.5 的真实
-> Forward Hooks Trace 与 GSAP 回放，以及 V0.6 的参数、激活、Attention 热力图与 FLOPs 分析。
-> 模型对比与发布仍属于 Phase 7；界面中标注「示例」「结构演示」的模块不冒充真实计算结果。
+> 当前完成 [todo.md](todo.md) 的 **V0.1 到 V1.0 共 70 / 70（100%）**：真实 Forward Hooks Trace、
+> GSAP 回放、模型内部分析、双版本/双模型对比、2D/3D 差异高亮、SVG/PNG/JSON 导出与工作区恢复
+> 均已实现。界面中标注「示例」「结构演示」的模块不冒充真实计算结果。
 
 ![PyTorch FX 工作区：真实模块树与源码行号](docs/model-workspace-pytorch.png)
 
@@ -57,6 +57,13 @@
 - **FLOPs 估算与报告**：按 `example_inputs` 的真实形状做 `module_hooks_v1` 模块级估算，
   输入尺寸、公式、已覆盖调用与未覆盖 FX 算子（matmul / softmax 等）都显示在页面上；
   「下载分析报告」导出 JSON，`measured` 与 `estimated` 字段严格分开。
+- **模型对比（V0.7）**：顶部「模型对比」同时加载两个已解析模型，或同一名称的 v1 / v2；
+  逐节点匹配后列出新增、删除、修改及「未确定匹配」的候选对，并识别连接的新增 / 删除 / 修改。
+  对比层数、参数量、输入输出维度与最新 Trace 的估算计算量；2D 和 3D 用同一份差异 overlay
+  高亮（左模型独有节点以 ghost 加入联合图）。
+- **导出与工作区（V1.0）**：工作区工具栏导出当前可见布局的自包含 SVG、1.5× PNG 与结构 JSON；
+  JSON 在下载前做契约校验与往返 equal，E2E 再与 `GET /ir` 深比较。可保存/恢复模型版本、
+  视图、模块展开布局与选中节点（`localStorage` 快照，刷新后一键恢复）。
 - **可回退的管理操作**：删除前确认，删除模型目录与结构缓存；解析失败可重试。
 
 ![节点检查器：搜索 Softmax，自动展开所在模块并查看真实维度](docs/softmax-inspector.png)
@@ -70,6 +77,10 @@
 ![动态演示：真实 Forward Trace、GSAP 时间轴与本次调用的真实输入输出](docs/trace-playback.png)
 
 ![计算分析：4 头 Attention 热力图与按执行步骤的 Shape / dtype 变化](docs/analysis-panel.png)
+
+![模型对比：同一模型 v1 / v2 的指标、2D 差异图与未确定匹配](docs/model-compare.png)
+
+![3D 差异：同一组差异在 Three.js 场景中的四色高亮](docs/model-compare-3d.png)
 
 ## 快速开始
 
@@ -93,6 +104,7 @@ pnpm dev
 ```
 
 打开 <http://127.0.0.1:5173/library>。Vite 会把 `/api` 代理到 `127.0.0.1:8000`。
+新环境、前端静态产物与反向代理的完整步骤见 [docs/deployment.md](docs/deployment.md)。
 
 如果 5173 已被其他项目占用，可换一个端口：
 
@@ -194,6 +206,34 @@ Transformer，包含 36 个 ONNX 算子、45 条边、6 个推断模块（其中
 6. **报告**：页面右上角「下载分析报告」或报告区的按钮导出 JSON；报告包含结构、measured
    Trace / 参数 / 框架核对，以及独立的 estimated FLOPs 字段，不把估算写成实测。
 
+### 8. 模型对比、导出与工作区恢复（V0.7 / V1.0）
+
+「模型对比」页可从顶部导航进入，也可以用 `/compare?left=ID&right=ID` 直接打开；
+选择同一模型的两个版本即可先做同架构演进对比。
+
+1. **已知改动模型对**：把 `examples/pytorch_demo`（v1）与
+   [examples/compare_demo_v2/model.py](examples/compare_demo_v2/model.py)（v2）同名上传。
+   v2 的改动是 hidden_dim 32→48、vocab 32→40、序列 8→10、ReLU→GELU、移除 `k_proj`、
+   交换 Attention / FFN 顺序、新增 `post_norm`、`head` 改名 `classifier`。
+2. **确定性差异**：节点新增 1、删除 1、修改 22、未确定 1 对（`head` ↔ `classifier`，相似度
+   0.54）；连接新增 8、删除 8、修改 1。修改项展开可看到 `op_type`、`inputs`、`outputs`、
+   `parameters.total` 等具体字段。未确定的匹配不会被说成已确定的新增/删除。
+3. **指标表**：层数 1 → 1、参数 3.3K → 3.9K（+552）、输入 `token_ids int64 [2,8]` →
+   `[2,10]`、输出 `[2,8,32]` → `[2,10,40]`、FLOPs 87.8K → 128K（+40.2K，需双方有 Trace）。
+4. **2D / 3D 同一差异集**：`modelDiff.ts` 产出 `DiffOverlay`，React Flow 节点/边与 Three.js
+   几何、标签、连接线共用；左模型缺失节点以 ghost 并入联合图。e2e 逐 nodeId 对比 2D 与
+   3D 的 `data-diff-status` 集合完全一致（顶层默认展开，可「展开全部模块」核对嵌套差异）。
+5. **导出**：工作区顶部 `SVG / PNG / JSON`。SVG 自包含可见图，PNG 由 SVG 在 Canvas 生成
+   1.5×；JSON 是当前 Model IR 的 pretty 文本，导出前检查 summary 不变量和 JSON 往返相等。
+   E2E 还把下载 JSON 与 `/api/models/{id}/ir` 深比较。截图见
+   [docs/model-compare.png](docs/model-compare.png) 与 [docs/model-compare-3d.png](docs/model-compare-3d.png)。
+6. **工作区保存/恢复**：工具栏「保存」记录模型 id/name/version、视图、expanded_modules 和
+   selected_node_id 到 `localStorage['modelview.workspace.v1:<modelId>']`。刷新后点「恢复」，
+   会回到保存的 2D/3D/Trace/Analysis 视图、展开布局与选中节点；跨版本快照与失效节点会被
+   `planWorkspaceRestore` 拒绝或过滤。e2e 也核对了保存的 v1 版本号。
+7. 部署、全新 `MODELVIEW_DATA_DIR` 的冷启动验收以及前后端拆分说明见
+   [docs/deployment.md](docs/deployment.md)。
+
 ## 工程结构
 
 ```text
@@ -220,12 +260,17 @@ Transformer，包含 36 个 ONNX 算子、45 条边、6 个推断模块（其中
 ├── frontend/
 │   ├── src/components/        # 模型库、画布、详情、模块树、3D 舞台、流程、统计
 │   ├── src/pages/             # 模型库 / 模型工作区
+│   ├── src/pages/ModelComparePage.tsx  # 模型对比：选择版本、指标、差异清单与 2D/3D 舞台
 │   ├── src/lib/graph.ts       # 可见节点、边重映射、搜索的纯函数
+│   ├── src/lib/modelDiff.ts   # 节点匹配、差异分类、不确定匹配、可见边投影
+│   ├── src/lib/modelExport.ts # SVG/PNG 结构图与 Model IR JSON 导出/校验
+│   ├── src/lib/workspacePersistence.ts # v1 工作区快照 schema 与恢复计划
 │   ├── src/lib/modelInsight.ts # 结构流程、参数分布、排序的结构推导
 │   ├── src/lib/modelScene3D.ts # 3D 拓扑层 × 模块分组的纯函数布局
 │   ├── src/components/ThreeStructureScene.tsx # Three.js 场景、相机、OrbitControls、交互
 │   ├── src/components/TracePlaybackPanel.tsx  # 动态演示：运行、历史选择、GSAP 回放
 │   ├── src/components/AnalysisPanel.tsx      # 计算分析：参数、FLOPs、激活、Attention、报告
+│   ├── src/components/WorkspaceToolbar.tsx   # 导出 SVG/PNG/JSON 与保存/恢复工作区
 │   ├── src/types/trace.ts      # Trace 的 TypeScript 映射
 │   ├── src/visualization/     # 布局
 │   ├── src/stores/            # Zustand 工作区状态
@@ -235,6 +280,7 @@ Transformer，包含 36 个 ONNX 算子、45 条边、6 个推断模块（其中
 ├── examples/moe_demo/         # V0.2 健壮性样例：Top-2 MoE + 4 个 Expert
 ├── examples/multimodal_demo/  # V0.2 健壮性样例：图像/文本双输入 + 跨模态注意力融合
 ├── examples/attention_demo/   # V0.6 4 头 Attention 权重采集样例（3280 参数）
+├── examples/compare_demo_v2/   # V0.7 已知改动对比样例（v2：19 算子 / 3,864 参数）
 ├── tests/                     # API 与解析器测试
 ├── docs/                      # 架构、依赖许可证、截图
 └── todo.md                    # 开发清单与当前完成百分比
@@ -280,7 +326,8 @@ pnpm build
 [tests/e2e/three.cjs](tests/e2e/three.cjs)（Three.js 图层、外观、3D 选择、双击展开、2D 切换）
 、[tests/e2e/architectures.cjs](tests/e2e/architectures.cjs)（MoE / 多模态 UI 导入）与
 [tests/e2e/trace.cjs](tests/e2e/trace.cjs)（真实前向 Trace、GSAP 回放、刷新后离线回放）、
-[tests/e2e/analysis.cjs](tests/e2e/analysis.cjs)（V0.6 参数 / FLOPs / Attention / 报告下载）。
+[tests/e2e/analysis.cjs](tests/e2e/analysis.cjs)（V0.6 参数 / FLOPs / Attention / 报告下载）与
+[tests/e2e/compare.cjs](tests/e2e/compare.cjs)（V0.7/V1.0 版本对比、2D/3D 差异、导出与恢复）。
 它们需要本机已安装 Playwright 和 Chromium；无头模式脚本会启用 SwiftShader WebGL：
 
 ```bash
@@ -293,6 +340,7 @@ node tests/e2e/three.cjs
 node tests/e2e/architectures.cjs
 node tests/e2e/trace.cjs
 node tests/e2e/analysis.cjs
+node tests/e2e/compare.cjs
 ```
 
 ## 配置
@@ -317,9 +365,13 @@ node tests/e2e/analysis.cjs
   只读文件系统的操作系统沙箱。
 - 子图识别是结构推断，会明确标记 `inferred`，不声称能还原训练时的 Python 源码语义。
   `trainable` 在 ONNX 中无法可靠判断，检查器如实显示不可用。
-- 模型对比与发布等尚未实现，见 [todo.md](todo.md) 的 Phase 7。模块详情里的
-  「注意力权重（示例）」是固定的示例数据；底部「执行流程动画」仍是按 IR 推导的
-  「结构演示」，而「动态演示」的 Trace 与「计算分析」的激活 / Attention 来自真实 Hooks。
+- 模型对比的「未确定」不是「相同」：仅当结构 / 形状证据和名称都支持、且候选唯一时才接受
+  模糊匹配；否则保留为不确定或新增 / 删除。连接差异按可见端点与 tensor / port 字段匹配。
+  模块详情里的「注意力权重（示例）」是固定的示例数据；底部「执行流程动画」仍是按 IR
+  推导的「结构演示」，而「动态演示」的 Trace 与「计算分析」的激活 / Attention 来自真实 Hooks。
+- 导出与工作区快照在浏览器本地完成：SVG / PNG 来自当前可见 Model IR 布局，不包含运行
+  张量值；JSON 是 Model IR 的逐字段副本而不是模型摘要。工作区快照只写 localStorage，
+  不传后端；换浏览器需要重新保存。保存的视图如果因模型版本变化而失效，会被明确拒绝。
 - 3D 场景是用 Three.js 0.162 对静态 IR 的独立空间布局与交互（选择 / 展开 / 显隐 / 样式），
   不是执行轨迹的可视化；场景超过 500 个可见节点时会提示折叠模块或切换 2D。
 - Trace 目前仅支持 PyTorch 的 `inference` 与 `example_inputs()`（ONNX 返回 422

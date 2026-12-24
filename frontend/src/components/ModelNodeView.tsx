@@ -17,6 +17,14 @@ export function ModelNodeView({ data, selected }: NodeProps<ModelFlowNode>) {
   const colorStyle = { '--node-color': meta.color } as CSSProperties;
   const firstOutput = node.outputs[0];
   const weightCount = node.parameters?.total ?? 0;
+  const diffStatus = data.diff ?? 'unchanged';
+  const diffLabel = {
+    unchanged: '',
+    added: '＋ 新增',
+    removed: '− 删除',
+    modified: '✎ 修改',
+    uncertain: '？未确定',
+  }[diffStatus];
 
   let footer: ReactNode;
   if (isModule) {
@@ -52,10 +60,12 @@ export function ModelNodeView({ data, selected }: NodeProps<ModelFlowNode>) {
     <div
       className={`mv-node mv-node--${node.kind} ${selected ? 'is-selected' : ''} ${
         isModule ? 'mv-node--module' : ''
-      }`}
+      } ${diffStatus === 'unchanged' ? '' : `is-diff-${diffStatus}`}`}
       style={colorStyle}
       title={node.name}
+      data-node-id={node.id}
       data-category={node.category}
+      data-diff-status={diffStatus}
     >
       {!isInput && (
         <Handle
@@ -68,6 +78,7 @@ export function ModelNodeView({ data, selected }: NodeProps<ModelFlowNode>) {
       <div className="mv-node__top">
         <span className="mv-node__type">{node.op_type}</span>
         <span className="mv-node__category">{isModule ? 'MODULE' : meta.label}</span>
+        {diffLabel && <span className="mv-node__diff">{diffLabel}</span>}
         {isModule && (
           <button
             type="button"

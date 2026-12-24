@@ -6,6 +6,12 @@ import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRe
 
 import { categoryMeta } from '../lib/category';
 import {
+  DIFF_STATUS_COLOR,
+  projectVisibleEdgeStatus,
+  type DiffOverlay,
+  type DiffStatus,
+} from '../lib/modelDiff';
+import {
   DEFAULT_LAYER_SPACING,
   MAX_LAYER_SPACING,
   MIN_LAYER_SPACING,
@@ -22,6 +28,8 @@ import { ScenePlaybackBar, StructureScene3D as CssStructureScene3D } from './Str
 interface ThreeStructureSceneProps {
   ir: ModelIR;
   playback: FlowPlayback;
+  diff?: DiffOverlay;
+  showPlayback?: boolean;
 }
 
 type ScenePanel = 'layers' | 'appearance' | null;
@@ -128,6 +136,7 @@ function addEdge(
   target: THREE.Group,
   edgeId: string,
   selected: boolean,
+  diffStatus: DiffStatus = 'unchanged',
 ): void {
   const start = source.position.clone();
   const end = target.position.clone();
@@ -145,21 +154,24 @@ function addEdge(
   ]);
   const points = curve.getPoints(22);
   const lineGeometry = new THREE.BufferGeometry().setFromPoints(points);
+  const diffColor =
+    diffStatus === 'unchanged' ? null : new THREE.Color(DIFF_STATUS_COLOR[diffStatus]);
   const lineMaterial = new THREE.LineBasicMaterial({
-    color: selected ? 0x8be9ff : 0x4b97ed,
+    color: diffColor ? diffColor.getHex() : selected ? 0x8be9ff : 0x4b97ed,
     transparent: true,
-    opacity: selected ? 0.95 : 0.4,
+    opacity: diffColor ? 0.96 : selected ? 0.95 : 0.4,
     depthWrite: false,
   });
   const line = new THREE.Line(lineGeometry, lineMaterial);
   line.userData.edgeId = edgeId;
+  line.userData.diffStatus = diffStatus;
   content.add(line);
 
   const arrowGeometry = new THREE.ConeGeometry(0.16, 0.44, 8);
   const arrowMaterial = new THREE.MeshBasicMaterial({
-    color: selected ? 0xb5f5ff : 0x70b8ff,
+    color: diffColor ? diffColor.getHex() : selected ? 0xb5f5ff : 0x70b8ff,
     transparent: true,
-    opacity: selected ? 1 : 0.72,
+    opacity: diffColor ? 0.96 : selected ? 1 : 0.72,
     depthWrite: false,
   });
   const arrow = new THREE.Mesh(arrowGeometry, arrowMaterial);
@@ -215,7 +227,12 @@ function nodeColor(node: ModelNode, overrides: Record<string, string>): string {
   return overrides[node.id] ?? categoryMeta(node.category).color;
 }
 
-export function ThreeStructureScene({ ir, playback }: ThreeStructureSceneProps) {
+export function ThreeStructureScene({
+  ir,
+  playback,
+  diff,
+  showPlayback = true,
+}: ThreeStructureSceneProps) {
   const selectedNodeId = useWorkspaceStore((state) => state.selectedNodeId);
   const expandedModules = useWorkspaceStore((state) => state.expandedModules);
   const byId = useMemo(() => new Map(ir.nodes.map((node) => [node.id, node])), [ir]);
@@ -244,6 +261,10 @@ export function ThreeStructureScene({ ir, playback }: ThreeStructureSceneProps) 
   );
 
   const selectedNode = selectedNodeId ? byId.get(selectedNodeId) : undefined;
+  const visibleEdgeDiff = useMemo(
+    () => (diff ? projectVisibleEdgeStatus(ir, expandedModules, diff) : null),
+    [diff, expandedModules, ir],
+  );
   const selectedColor = selectedNode
     ? nodeColor(selectedNode, colorOverrides)
     : categoryMeta('other').color;
@@ -515,7 +536,11 @@ export function ThreeStructureScene({ ir, playback }: ThreeStructureSceneProps) 
     runtime.hoveredNodeId = null;
     for (const placement of layout.nodes) {
       const { node, position, size } = placement;
-      const color = nodeColor(node, colorOverrides);
+      const diffStatus = diff?.nodeStatus[node.id] ?? 'unchanged';
+      const color =
+        diffStatus === 'unchanged'
+          ? nodeColor(node, colorOverrides)
+          : DIFF_STATUS_COLOR[diffStatus];
       const colorValue = new THREE.Color(color);
       const selected = node.id === selectedNodeId;
       const group = new THREE.Group();
@@ -527,7 +552,7 @@ export function ThreeStructureScene({ ir, playback }: ThreeStructureSceneProps) 
       const material = new THREE.MeshStandardMaterial({
         color: colorValue.clone().multiplyScalar(0.58),
         emissive: colorValue,
-        emissiveIntensity: selected ? 0.48 : 0.12,
+        emissiveIntensity: selected ? 0.48 : diffStatus === 'unchanged' ? 0.12 : 0.34,
         metalness: 0.3,
         roughness: 0.34,
         transparent: true,
@@ -577,6 +602,11 @@ export function ThreeStructureScene({ ir, playback }: ThreeStructureSceneProps) 
       const label = new CSS2DObject(labelElement);
       label.position.set(0, size.height / 2 + 0.46, 0);
       group.add(label);
+      if (diffStatus !== 'unchanged') {
+        labelElement.classList.add(`is-diff-${diffStatus}`);
+        labelElement.dataset.diffStatus = diffStatus;
+        labelElement.title = `${labelElement.title} · ${diffStatus}`;
+      }
       content.add(group);
       nodeGroups.set(node.id, group);
       labelByNode.set(node.id, labelElement);
@@ -594,6 +624,7 @@ export function ThreeStructureScene({ ir, playback }: ThreeStructureSceneProps) 
           target,
           edge.id,
           edge.source === selectedNodeId || edge.target === selectedNodeId,
+          visibleEdgeDiff?.[edge.id] ?? 'unchanged',
         );
       }
     }
@@ -602,7 +633,7 @@ export function ThreeStructureScene({ ir, playback }: ThreeStructureSceneProps) 
       fitCamera(runtime, layout);
       shouldFitRef.current = false;
     }
-  }, [colorOverrides, layout, nodeOpacity, selectedNodeId, showEdges]);
+  }, [colorOverrides, diff, layout, nodeOpacity, selectedNodeId, showEdges, visibleEdgeDiff]);
 
   if (webglFailed) {
     return <CssStructureScene3D ir={ir} playback={playback} />;
@@ -648,6 +679,7 @@ export function ThreeStructureScene({ ir, playback }: ThreeStructureSceneProps) 
       data-hidden-roots={hiddenRootIds.size}
       data-node-opacity={nodeOpacity.toFixed(2)}
       data-show-edges={showEdges ? '1' : '0'}
+      data-diff-enabled={diff ? 'true' : 'false'}
     >
       <div className="scene3d-three__viewport" ref={hostRef} />
 
@@ -853,7 +885,7 @@ export function ThreeStructureScene({ ir, playback }: ThreeStructureSceneProps) 
         </div>
       )}
 
-      <ScenePlaybackBar playback={playback} />
+      {showPlayback && <ScenePlaybackBar playback={playback} />}
     </div>
   );
 }

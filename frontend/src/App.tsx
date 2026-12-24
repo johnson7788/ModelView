@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-route
 
 import { AppHeader } from './components/AppHeader';
 import { ModelLibraryPage } from './pages/ModelLibraryPage';
+import { ModelComparePage } from './pages/ModelComparePage';
 import { ModelWorkspacePage } from './pages/ModelWorkspacePage';
 
 function ScrollReset() {
@@ -22,6 +23,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={<Navigate to="/library" replace />} />
           <Route path="/library" element={<ModelLibraryPage />} />
+          <Route path="/compare" element={<ModelComparePage />} />
           <Route path="/models/:modelId" element={<ModelWorkspacePage />} />
           <Route path="*" element={<Navigate to="/library" replace />} />
         </Routes>

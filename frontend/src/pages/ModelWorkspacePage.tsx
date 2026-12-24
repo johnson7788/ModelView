@@ -23,11 +23,13 @@ import { NodeInspector } from '../components/NodeInspector';
 import { ThreeStructureScene } from '../components/ThreeStructureScene';
 import { TracePlaybackPanel } from '../components/TracePlaybackPanel';
 import { ModelInfoPanel, ModelLibraryPanel } from '../components/WorkspaceSidebar';
+import { WorkspaceToolbar } from '../components/WorkspaceToolbar';
 import { getModel, getModelIR, listModels, parseModel, toErrorMessage } from '../lib/api';
 import { formatBytes, shortHash } from '../lib/format';
 import { getAncestorIds, getExpansionToReveal, getVisibleNodeIds, indexNodes } from '../lib/graph';
 import { defaultSelectionId } from '../lib/modelInsight';
 import { useFlowPlayback } from '../lib/useFlowPlayback';
+import type { WorkspaceView } from '../lib/workspacePersistence';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import type { ModelIR, ModelRecord } from '../types/model';
 import type { ModelFlowEdge, ModelFlowNode } from '../visualization/layouts/dagreLayout';
@@ -134,7 +136,7 @@ function PendingWorkspace({
   );
 }
 
-type ViewMode = '3d' | '2d' | 'trace' | 'analysis';
+type ViewMode = WorkspaceView;
 
 interface WorkspaceExplorerProps {
   record: ModelRecord;
@@ -256,8 +258,8 @@ function WorkspaceExplorer({ record, ir }: WorkspaceExplorerProps) {
                 type="button"
                 role="tab"
                 aria-selected="false"
-                disabled
-                title="对比分析将在 V0.7 开放"
+                title="用此模型作为左侧开始对比"
+                onClick={() => navigate(`/compare?left=${encodeURIComponent(ir.model_id)}`)}
               >
                 <GitCompareArrows size={14} />
                 对比分析
@@ -278,54 +280,57 @@ function WorkspaceExplorer({ record, ir }: WorkspaceExplorerProps) {
         <section className="nv-workarea">
           <div className="nv-top-row">
             <div className="nv-center-column">
-              <div className="nv-view-tabs" role="tablist" aria-label="可视化模式">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={viewMode === '2d'}
-                  className={viewMode === '2d' ? 'is-active' : ''}
-                  onClick={show2D}
-                >
-                  <Workflow size={15} />
-                  2D 结构图
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={viewMode === '3d'}
-                  className={viewMode === '3d' ? 'is-active' : ''}
-                  onClick={() => setViewMode('3d')}
-                >
-                  <Box size={15} />
-                  3D 结构
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={viewMode === 'trace'}
-                  className={viewMode === 'trace' ? 'is-active' : ''}
-                  disabled={ir.framework !== 'pytorch'}
-                  title={
-                    ir.framework === 'pytorch'
-                      ? '真实 Trace · 动态演示'
-                      : '真实前向 Trace 目前仅支持 PyTorch 模型'
-                  }
-                  onClick={() => setViewMode('trace')}
-                >
-                  <Play size={14} />
-                  动态演示
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={viewMode === 'analysis'}
-                  className={viewMode === 'analysis' ? 'is-active' : ''}
-                  title="参数、FLOPs、激活值、Attention 热力图与报告"
-                  onClick={() => setViewMode('analysis')}
-                >
-                  <ChartNoAxesColumnIncreasing size={15} />
-                  计算分析
-                </button>
+              <div className="nv-view-topline">
+                <div className="nv-view-tabs" role="tablist" aria-label="可视化模式">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={viewMode === '2d'}
+                    className={viewMode === '2d' ? 'is-active' : ''}
+                    onClick={show2D}
+                  >
+                    <Workflow size={15} />
+                    2D 结构图
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={viewMode === '3d'}
+                    className={viewMode === '3d' ? 'is-active' : ''}
+                    onClick={() => setViewMode('3d')}
+                  >
+                    <Box size={15} />
+                    3D 结构
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={viewMode === 'trace'}
+                    className={viewMode === 'trace' ? 'is-active' : ''}
+                    disabled={ir.framework !== 'pytorch'}
+                    title={
+                      ir.framework === 'pytorch'
+                        ? '真实 Trace · 动态演示'
+                        : '真实前向 Trace 目前仅支持 PyTorch 模型'
+                    }
+                    onClick={() => setViewMode('trace')}
+                  >
+                    <Play size={14} />
+                    动态演示
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={viewMode === 'analysis'}
+                    className={viewMode === 'analysis' ? 'is-active' : ''}
+                    title="参数、FLOPs、激活值、Attention 热力图与报告"
+                    onClick={() => setViewMode('analysis')}
+                  >
+                    <ChartNoAxesColumnIncreasing size={15} />
+                    计算分析
+                  </button>
+                </div>
+                <WorkspaceToolbar ir={ir} viewMode={viewMode} onViewModeChange={setViewMode} />
               </div>
 
               <div className="nv-panel structure-card">

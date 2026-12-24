@@ -4,9 +4,9 @@
 
 ## 当前进度
 
-**总进度：60 / 70（85.7%） · V0.1–V0.5 全部完成 · 本轮 V0.6：9 / 9（100%）**
+**总进度：70 / 70（100%） · V0.1–V0.6 全部完成 · 本轮 V0.7 + V1.0：10 / 10（100%）**
 
-最后更新：2026-12-24。V0.1 到 V0.6 的任务均已实现并通过自动化验收；本轮勾选 9 项模型内部分析任务，其余 10 项仍待 Phase 7，不应视为已完成。
+最后更新：2026-12-24。V0.1 到 V1.0 的 **70 项任务全部完成**并通过自动化验收：模型对比、2D/3D 差异高亮、SVG/PNG/JSON 导出、工作区恢复、端到端回归与部署文档均已落地。
 
 | 阶段 | 已完成 / 总数 | 阶段进度 |
 | --- | ---: | ---: |
@@ -17,10 +17,12 @@
 | Phase 4 · 3D 结构探索 | 10 / 10 | 100% |
 | Phase 5 · 前向执行与回放 | 10 / 10 | 100% |
 | Phase 6 · 模型内部分析 | 9 / 9 | 100% |
-| Phase 7 · 模型对比与发布 | 0 / 10 | 0% |
-| **合计** | **60 / 70** | **85.7%** |
+| Phase 7 · 模型对比与发布 | 10 / 10 | 100% |
+| **合计** | **70 / 70** | **100%** |
 
-验收证据：后端 `pytest` 35 项通过，前端 `pnpm test` 23 项通过，`pnpm lint` / `typecheck` / `build` 通过；`tests/e2e/smoke.cjs`、`pytorch.cjs`、`three.cjs`、`architectures.cjs`、`trace.cjs`、`analysis.cjs` 浏览器冒烟通过（含参数 / FLOPs / 激活 / Embedding / Attention 热力图 / 报告下载）。界面截图见 `README.md` 与 `docs/`。
+验收证据：后端 `pytest` 36 项通过，前端 `pnpm test` 33 项通过，`pnpm lint` / `typecheck` / `build` 通过；
+`tests/e2e/smoke.cjs`、`pytorch.cjs`、`three.cjs`、`architectures.cjs`、`trace.cjs`、`analysis.cjs`、`compare.cjs`
+七套浏览器端到端通过（含同模型双版本对比、2D/3D 同一差异集、SVG/PNG/JSON 导出、刷新后恢复工作区）。界面截图见 `README.md` 与 `docs/`。
 
 ### 更新记录
 
@@ -30,6 +32,7 @@
 - 2026-12-24 · 用真实 UI 额外导入 `examples/moe_demo`（Top-2 MoE，47 个算子 / 7 个模块 / 66 条边 / 5,408 参数）与 `examples/multimodal_demo`（双输入多模态，24 / 3 / 28 / 3,444）；解析、模块树与 3D 画面均验证通过，无 warning。
 - 2026-12-24 · 完成 V0.4 + V0.5 共 10 项前向执行与回放：隔离前向入口、Forward Hooks 清理、真实 Shape/dtype、调用序号与耗时、Trace 格式、GSAP 时间轴回放、调用详情与保存重放。**进度 51 / 70（72.9%）**。
 - 2026-12-24 · 完成 V0.6 的 9 项模型内部分析：参数量 / 可训练参数 / 共享权重去重、顶层逐层参数与框架核对、按执行步骤 Shape/dtype、真实激活统计、Embedding 向量、逐层逐头 Attention 热力图、可审计的 FLOPs 估算（含未覆盖算子）以及 measured / estimated 分栏的下载报告。**进度 60 / 70（85.7%）**。
+- 2026-12-24 · 完成 V0.7 + V1.0 共 10 项对比与发布：同模型 v1/v2 与两个模型的同屏选择、节点匹配与 1 对未确定关系、节点/边新增删除修改、层数/参数/输入输出维度/计算量对比、2D/3D 共享差异高亮、SVG/PNG/结构 JSON 导出与校验、工作区保存恢复以及新环境部署文档。**进度 70 / 70（100%）**。
 
 ## V0.1 验收路径
 
@@ -96,6 +99,30 @@
    （如 TinyTextModel 的 `encoder.attention`）被明确列在「无法采集」区。
 5. 「下载分析报告」导出 JSON，`measured`（Trace id、耗时、参数、框架核对）与
    `estimated`（FLOPs、未覆盖项）是两个独立字段；报告不把估算当实测。
+
+## V0.7 / V1.0 验收路径（对比、导出、恢复、发布）
+
+1. 将 `examples/pytorch_demo` 与 `examples/compare_demo_v2` 以同一名称的两个版本（v1 / v2）
+   上传，顶部「模型对比」同时加载两个 Model IR；也可选择任意两个已解析模型。v2 的已知改动：
+   hidden_dim 32→48、vocab 32→40、序列 8→10、ReLU→GELU、移除 k_proj、交换 Attention/FFN
+   顺序、新增 post_norm、head 改名为 classifier。
+2. 差异结果：节点新增 1（`encoder.post_norm`）、删除 1（`encoder.attention.k_proj`）、
+   修改 22、未确定 1 对（`head` ↔ `classifier`，相似度 0.54）；边新增 8 / 删除 8 / 修改 1。
+   修改节点精确列出 `op_type`、`inputs`、`outputs` 或 `parameters.total` 等变化。
+3. 指标对比：参数 3.3K → 3.9K（+552），层数 1 → 1，输入 `token_ids [2,8]` → `[2,10]`，
+   输出 `[2,8,32]` → `[2,10,40]`，两个 Trace 的估算 FLOPs 87.8K → 128K（+40.2K）。
+4. 2D 与 3D 使用同一 `DiffOverlay`：新增 / 删除 / 修改 / 未确定四色映射到节点与连接；
+   展开全部模块后，2D `data-diff-status` 与 3D 标签的 nodeId→status 集合严格相等，
+   左模型独有节点以 ghost 形式进入联合图。截图见 [docs/model-compare.png](docs/model-compare.png)。
+5. 工作区工具栏可导出 SVG（自包含 `ve:` 可见边布局）、1.5× PNG 与 Model IR JSON。
+   JSON 下载前做契约校验与往返 deep-equal；`compare.cjs` 另外将导出的 JSON 与
+   `GET /api/models/{id}/ir` 做深比较，确认与 Model IR 一致。
+6. 打开 v1 的 2D 视图 → 折叠全部 → 展开 encoder → 选 `encoder.norm2` → 保存工作区；
+   快照含模型 id/name/version、视图 2d、expanded_modules 与 selected_node_id。刷新后默认回到
+   3D，点击恢复会回到 v1 的 2D 视图、encoder 展开与 `encoder.norm2` 选中；版本不匹配的快照
+   会被 `planWorkspaceRestore` 拒绝（单测覆盖）。
+7. 新环境步骤见 [docs/deployment.md](docs/deployment.md)；从空 `MODELVIEW_DATA_DIR` 启动后，
+   七套 e2e 依序覆盖导入 → 解析 → 分析 → 对比 → 导出 → 保存恢复。
 
 ## Phase 0 · P0 · 项目初始化
 
@@ -180,16 +207,16 @@
 
 ## Phase 7 · P2 · 模型对比与发布
 
-- [ ] V0.7 同时加载两个模型或同一模型的两个版本。
-- [ ] V0.7 匹配对应节点，标出无法确定的匹配关系。
-- [ ] V0.7 识别模块和连接的新增、删除与修改。
-- [ ] V0.7 对比层数、参数量、输入输出维度和计算量。
-- [ ] V0.7 在 2D 图中高亮差异，使用已知改动的模型对验证结果。
-- [ ] V0.7 在 3D 图中高亮同一组差异。
-- [ ] V1.0 支持导出 SVG 和 PNG。
-- [ ] V1.0 支持导出模型结构 JSON，并校验与 Model IR 一致。
-- [ ] V1.0 保存并恢复工作区，核对模型版本、视图、布局和选中状态。
-- [ ] V1.0 完成端到端回归测试、使用文档和部署说明，在新环境验证从导入到分析、对比和导出。
+- [x] V0.7 同时加载两个模型或同一模型的两个版本。
+- [x] V0.7 匹配对应节点，标出无法确定的匹配关系。
+- [x] V0.7 识别模块和连接的新增、删除与修改。
+- [x] V0.7 对比层数、参数量、输入输出维度和计算量。
+- [x] V0.7 在 2D 图中高亮差异，使用已知改动的模型对验证结果。
+- [x] V0.7 在 3D 图中高亮同一组差异。
+- [x] V1.0 支持导出 SVG 和 PNG。
+- [x] V1.0 支持导出模型结构 JSON，并校验与 Model IR 一致。
+- [x] V1.0 保存并恢复工作区，核对模型版本、视图、布局和选中状态。
+- [x] V1.0 完成端到端回归测试、使用文档和部署说明，在新环境验证从导入到分析、对比和导出。
 
 ## 回归样例与排期参考
 

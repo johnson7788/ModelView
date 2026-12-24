@@ -14,6 +14,7 @@ import { useCallback, useEffect, useMemo } from 'react';
 
 import { categoryMeta, CATEGORY_META } from '../lib/category';
 import { indexNodes, moduleIds } from '../lib/graph';
+import { DIFF_STATUS_COLOR, projectVisibleEdgeStatus, type DiffOverlay } from '../lib/modelDiff';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import type { ModelIR } from '../types/model';
 import {
@@ -37,9 +38,10 @@ const LEGEND_CATEGORIES = [
 
 interface GraphCanvasProps {
   ir: ModelIR;
+  diff?: DiffOverlay;
 }
 
-export function GraphCanvas({ ir }: GraphCanvasProps) {
+export function GraphCanvas({ ir, diff }: GraphCanvasProps) {
   const expandedModules = useWorkspaceStore((state) => state.expandedModules);
   const selectedNodeId = useWorkspaceStore((state) => state.selectedNodeId);
   const selectNode = useWorkspaceStore((state) => state.selectNode);
@@ -48,6 +50,10 @@ export function GraphCanvas({ ir }: GraphCanvasProps) {
   const { fitView } = useReactFlow<ModelFlowNode, ModelFlowEdge>();
 
   const layouted = useMemo(() => layoutFlowGraph(ir, expandedModules), [ir, expandedModules]);
+  const visibleEdgeDiff = useMemo(
+    () => (diff ? projectVisibleEdgeStatus(ir, expandedModules, diff) : null),
+    [diff, expandedModules, ir],
+  );
   const [nodes, setNodes, onNodesChange] = useNodesState<ModelFlowNode>(layouted.nodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState<ModelFlowEdge>(layouted.edges);
 
@@ -57,10 +63,38 @@ export function GraphCanvas({ ir }: GraphCanvasProps) {
       layouted.nodes.map((node) => ({
         ...node,
         selected: node.id === currentSelection,
+        data: { ...node.data, diff: diff?.nodeStatus[node.id] ?? 'unchanged' },
       })),
     );
-    setEdges(layouted.edges);
-  }, [layouted, setNodes, setEdges]);
+    setEdges(
+      layouted.edges.map((edge) => {
+        const status = visibleEdgeDiff?.[edge.id] ?? 'unchanged';
+        const withStatus = {
+          ...edge,
+          className: status === 'unchanged' ? edge.className : `is-diff-${status}`,
+          data: { tensors: edge.data?.tensors ?? [], diff: status },
+        };
+        if (status === 'unchanged') {
+          return withStatus;
+        }
+        const color = DIFF_STATUS_COLOR[status];
+        const markerEnd =
+          typeof edge.markerEnd === 'object' && edge.markerEnd
+            ? { ...edge.markerEnd, color }
+            : edge.markerEnd;
+        return {
+          ...withStatus,
+          style: {
+            ...edge.style,
+            stroke: color,
+            strokeWidth: 2.4,
+            strokeDasharray: status === 'removed' ? '7 4' : undefined,
+          },
+          markerEnd,
+        };
+      }),
+    );
+  }, [diff, layouted, setNodes, setEdges, visibleEdgeDiff]);
 
   useEffect(() => {
     setNodes((current) =>

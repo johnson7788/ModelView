@@ -2,17 +2,20 @@ import dagre from '@dagrejs/dagre';
 import { MarkerType, Position, type Edge, type Node } from '@xyflow/react';
 
 import { buildVisibleEdges, getVisibleNodeIds, indexNodes } from '../../lib/graph';
+import type { DiffStatus } from '../../lib/modelDiff';
 import type { ModelIR, ModelNode } from '../../types/model';
 
 export type ModelFlowNodeData = Record<string, unknown> & {
   node: ModelNode;
   expanded: boolean;
+  diff?: DiffStatus;
 };
 
 export type ModelFlowNode = Node<ModelFlowNodeData, 'model'>;
 
 export type ModelFlowEdgeData = Record<string, unknown> & {
   tensors: string[];
+  diff?: DiffStatus;
 };
 
 export type ModelFlowEdge = Edge<ModelFlowEdgeData>;

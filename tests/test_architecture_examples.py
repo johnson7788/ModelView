@@ -78,3 +78,22 @@ def test_multimodal_example_has_two_inputs_and_cross_attention_fusion():
     assert fusion.category == "attention"
     assert any(node.name == "fusion.q_proj" for node in ir.nodes)
     assert any(node.name == "vision_encoder.patch_embed" for node in ir.nodes)
+
+
+def test_compare_demo_v2_contains_the_documented_known_changes():
+    ir = build_example_ir("compare_demo_v2")
+    validate_model_ir(ir)
+    assert ir.metadata["warnings"] == []
+    assert ir.summary.node_count == 19
+    assert ir.summary.module_count == 3
+    assert ir.summary.edge_count == 24
+    assert ir.summary.parameter_count == 21
+    assert ir.summary.total_parameters == 3864
+    assert ir.inputs[0].shape == [2, 10]
+    assert ir.outputs[0].shape == [2, 10, 40]
+    names = {node.name for node in ir.nodes}
+    assert "encoder.attention.k_proj" not in names
+    assert "encoder.post_norm" in names
+    assert "classifier" in names and "head" not in names
+    activation = next(node for node in ir.nodes if node.name == "encoder.feed_forward.activation")
+    assert activation.op_type == "GELU"
