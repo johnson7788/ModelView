@@ -184,12 +184,12 @@ def _spec_from_meta(name: str, meta: dict[str, Any], role: str = "activation") -
 
 def classify_pytorch_module(class_name: str, *, container: bool = False) -> str:
     name = class_name.lower()
-    if "attention" in name:
-        return "attention"
     if container and any(token in name for token in ("feedforward", "ffn", "mlp")):
         return "ffn"
     if container and any(token in name for token in ("encoder", "decoder", "block")):
         return "block"
+    if "attention" in name:
+        return "attention"
     if name in LINEAR_MODULES:
         return "linear"
     if name in ACTIVATION_MODULES:

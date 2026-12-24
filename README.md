@@ -1,6 +1,6 @@
 # ModelView Studio
 
-**AI 模型结构可视化与交互分析平台 · V0.1 / V0.2 / V0.3 / V0.4 / V0.5**
+**AI 模型结构可视化与交互分析平台 · V0.1 / V0.2 / V0.3 / V0.4 / V0.5 / V0.6**
 
 把一次真实的 ONNX 或 PyTorch 解析变成可查询、可拆解、可定位的霓虹结构工作台：从输入张量到预测头，
 每一层都来自文件里的节点与连接，而不是手绘的示意图。界面按提供的
@@ -8,9 +8,9 @@
 
 ![模型工作区：Transformer 结构概览](docs/model-workspace.png)
 
-> 当前完成 [todo.md](todo.md) 的 **V0.1 到 V0.5 共 51 / 70（72.9%）**，包括 V0.2 的 PyTorch 导入、
-> V0.3 的 Three.js 3D 结构探索，以及 V0.4/V0.5 的真实 Forward Hooks Trace 与 GSAP 回放。
-> 模型对比与分析报告仍属于后续版本；界面中标注「示例」「结构演示」的模块不冒充真实计算结果。
+> 当前完成 [todo.md](todo.md) 的 **V0.1 到 V0.6 共 60 / 70（85.7%）**，包括 V0.4/V0.5 的真实
+> Forward Hooks Trace 与 GSAP 回放，以及 V0.6 的参数、激活、Attention 热力图与 FLOPs 分析。
+> 模型对比与发布仍属于 Phase 7；界面中标注「示例」「结构演示」的模块不冒充真实计算结果。
 
 ![PyTorch FX 工作区：真实模块树与源码行号](docs/model-workspace-pytorch.png)
 
@@ -39,7 +39,7 @@
 - **节点检查器**：点击节点查看 op 类型、属性、输入输出 Shape / dtype / 形状来源、参数量与权重名。
 - **搜索定位**：搜索节点名称或算子类型，自动展开祖先模块并居中高亮。
 - **模块详情**：概览 / 参数 / 源码 / 可视化页签；注意力权重热力图与计算量明确标注
-  「示例」或「—」，不伪造未采集的数据。
+  「示例」或「—」，不伪造未采集的数据；计算分析页的 Attention 热力图则是真实采集。
 - **执行流程与模型统计**：底部流程卡片与时间轴按 IR 结构推导（标注「结构演示」），
   参数分布按顶层使用者的权重归属计算。
 - **真实 Forward Trace**：PyTorch 模型可点击「动态演示 → 运行前向 Trace」。隔离 worker 注册
@@ -49,6 +49,14 @@
 - **GSAP 回放**：时间轴支持播放、暂停、继续、逐步、滑杆与速度；切换步骤会高亮当前节点，
   右侧显示该次调用的真实张量信息并与静态字段分栏对照。刷新页面后可重新载入历史 Trace，
   无需再次推理即可复现调用顺序。
+- **模型内部分析（V0.6）**：`计算分析` 页签汇总总参数 / 可训练参数 / 冻结参数 / 共享权重别名，
+  与框架 `named_parameters` 核对并展示顶层各层参数量；按执行 step 展示输入输出 shape/dtype；
+  展示真实激活统计（mean/std/min/max、前 24 个样本条形）；展示 Embedding 的 16 维特征向量；
+  对 `nn.MultiheadAttention` 采集逐层逐头概率权重并绘制可切换头的热力图；没有返回概率张量的
+  Attention 层明确标为「无法采集」。
+- **FLOPs 估算与报告**：按 `example_inputs` 的真实形状做 `module_hooks_v1` 模块级估算，
+  输入尺寸、公式、已覆盖调用与未覆盖 FX 算子（matmul / softmax 等）都显示在页面上；
+  「下载分析报告」导出 JSON，`measured` 与 `estimated` 字段严格分开。
 - **可回退的管理操作**：删除前确认，删除模型目录与结构缓存；解析失败可重试。
 
 ![节点检查器：搜索 Softmax，自动展开所在模块并查看真实维度](docs/softmax-inspector.png)
@@ -60,6 +68,8 @@
 ![Three.js 3D 结构：17 个可见节点、15 层拓扑带与模块分组](docs/model-workspace-3d-threejs.png)
 
 ![动态演示：真实 Forward Trace、GSAP 时间轴与本次调用的真实输入输出](docs/trace-playback.png)
+
+![计算分析：4 头 Attention 热力图与按执行步骤的 Shape / dtype 变化](docs/analysis-panel.png)
 
 ## 快速开始
 
@@ -161,7 +171,28 @@ Transformer，包含 36 个 ONNX 算子、45 条边、6 个推断模块（其中
 3. 点击播放由 GSAP timeline 推进进度条；可暂停、继续、上一步/下一步、首尾、slider 与 0.5–2× 速度。
 4. 已保存的 Trace 在刷新后仍可从「历史 Trace」载入，调用顺序相同且不会重新运行模型。
 5. 目前只支持 PyTorch；ONNX 在动态演示页签上禁用并给出明确提示。仅使用 `example_inputs()`，
-   不保存张量值；trace 文件只含 shape/dtype/order/timing。
+   不保存完整张量；Trace 文件包含 shape/dtype/order/timing，以及 V0.6 的有上限激活统计、
+   前 24 个样本值和可选的 Attention 概率矩阵。
+
+### 7. 模型内部分析与报告（V0.6）
+
+对已运行 Trace 的 TinyTextModel 切到 **计算分析**。
+
+1. **参数**：总参数 / 可训练 / 冻结参数来自 `named_parameters(remove_duplicate=True)` 和
+   `requires_grad`；共享权重按 tensor id 只计一次，别名另计。页面的「框架核对」将 IR 的
+   3,312 与 framework 统计对比为「一致」，顶层各层合计也等于总参数。
+2. **Shape / dtype**：12 个 leaf 调用按 sequence 列出，如 `int64 [2, 8] → float32 [2, 8, 16]`。
+3. **激活 / Embedding**：每个 leaf 输出显示真实 mean/std/min/max 与前 24 个样本组成的条形；
+   `embedding` 输出展示第一个样本、第一个 token 的 16 维特征向量（真实输出样本，不是权重）。
+4. **FLOPs（标记 ESTIMATED）**：输入 `[2, 8]`、`module_hooks_v1`、估算 87.8 KFLOPs / 43.9 KFLOPs
+   MACs。未覆盖的 `matmul ×2`、`softmax ×1`、`transpose ×1` 等 FX 函数算子明确列出；
+   不计 bias 加法与 Attention 容器融合实现。实测耗时来自 Trace，单独标为 MEASURED。
+5. **真实 Attention**：导入 [examples/attention_demo](examples/attention_demo/model.py)（32 词表、
+   16 维、4 头的 `nn.MultiheadAttention`；12 节点 / 3 模块 / 17 边 / 3,280 参数）后运行 Trace，
+   在计算分析中切换 Attention 层与 1–4 号头，查看 8×8 query × key 热力图。TinyTextModel 的
+   `encoder.attention` 没有返回概率张量，页面会把它列在「无法采集 Attention 权重的层」。
+6. **报告**：页面右上角「下载分析报告」或报告区的按钮导出 JSON；报告包含结构、measured
+   Trace / 参数 / 框架核对，以及独立的 estimated FLOPs 字段，不把估算写成实测。
 
 ## 工程结构
 
@@ -180,6 +211,7 @@ Transformer，包含 36 个 ONNX 算子、45 条边、6 个推断模块（其中
 │   │   ├── pytorch_trace.py   # Forward Hooks 采集 shape/dtype/order/timing
 │   │   ├── pytorch_trace_worker.py # 隔离前向执行与最多 30s 超时
 │   │   ├── pytorch_trace_runner.py
+│   │   ├── pytorch_analysis.py # 参数量 / Attention / FLOPs 估算口径
 │   │   ├── onnx_worker.py     # 子进程入口
 │   │   └── runner.py          # ONNX 超时与子进程管理
 │   ├── repository.py          # SQLite 元数据与解析状态
@@ -193,6 +225,7 @@ Transformer，包含 36 个 ONNX 算子、45 条边、6 个推断模块（其中
 │   ├── src/lib/modelScene3D.ts # 3D 拓扑层 × 模块分组的纯函数布局
 │   ├── src/components/ThreeStructureScene.tsx # Three.js 场景、相机、OrbitControls、交互
 │   ├── src/components/TracePlaybackPanel.tsx  # 动态演示：运行、历史选择、GSAP 回放
+│   ├── src/components/AnalysisPanel.tsx      # 计算分析：参数、FLOPs、激活、Attention、报告
 │   ├── src/types/trace.ts      # Trace 的 TypeScript 映射
 │   ├── src/visualization/     # 布局
 │   ├── src/stores/            # Zustand 工作区状态
@@ -201,6 +234,7 @@ Transformer，包含 36 个 ONNX 算子、45 条边、6 个推断模块（其中
 ├── examples/pytorch_demo/     # V0.2 示例：model.py、config.json、weights.safetensors
 ├── examples/moe_demo/         # V0.2 健壮性样例：Top-2 MoE + 4 个 Expert
 ├── examples/multimodal_demo/  # V0.2 健壮性样例：图像/文本双输入 + 跨模态注意力融合
+├── examples/attention_demo/   # V0.6 4 头 Attention 权重采集样例（3280 参数）
 ├── tests/                     # API 与解析器测试
 ├── docs/                      # 架构、依赖许可证、截图
 └── todo.md                    # 开发清单与当前完成百分比
@@ -245,7 +279,8 @@ pnpm build
 [tests/e2e/pytorch.cjs](tests/e2e/pytorch.cjs)（PyTorch 导入 / 源码行号 / 版本切换）、
 [tests/e2e/three.cjs](tests/e2e/three.cjs)（Three.js 图层、外观、3D 选择、双击展开、2D 切换）
 、[tests/e2e/architectures.cjs](tests/e2e/architectures.cjs)（MoE / 多模态 UI 导入）与
-[tests/e2e/trace.cjs](tests/e2e/trace.cjs)（真实前向 Trace、GSAP 回放、刷新后离线回放）。
+[tests/e2e/trace.cjs](tests/e2e/trace.cjs)（真实前向 Trace、GSAP 回放、刷新后离线回放）、
+[tests/e2e/analysis.cjs](tests/e2e/analysis.cjs)（V0.6 参数 / FLOPs / Attention / 报告下载）。
 它们需要本机已安装 Playwright 和 Chromium；无头模式脚本会启用 SwiftShader WebGL：
 
 ```bash
@@ -257,6 +292,7 @@ node tests/e2e/pytorch.cjs
 node tests/e2e/three.cjs
 node tests/e2e/architectures.cjs
 node tests/e2e/trace.cjs
+node tests/e2e/analysis.cjs
 ```
 
 ## 配置
@@ -281,15 +317,19 @@ node tests/e2e/trace.cjs
   只读文件系统的操作系统沙箱。
 - 子图识别是结构推断，会明确标记 `inferred`，不声称能还原训练时的 Python 源码语义。
   `trainable` 在 ONNX 中无法可靠判断，检查器如实显示不可用。
-- 真实 Attention 权重热力图、模型对比与导出等尚未实现，见 [todo.md](todo.md) 的 V0.6+ 任务。
-  界面中的「注意力权重（示例）」是固定的示例数据；底部「执行流程动画」仍是按 IR 推导的
-  「结构演示」，而「动态演示」中的 Trace 来自真实 Forward Hooks。
+- 模型对比与发布等尚未实现，见 [todo.md](todo.md) 的 Phase 7。模块详情里的
+  「注意力权重（示例）」是固定的示例数据；底部「执行流程动画」仍是按 IR 推导的
+  「结构演示」，而「动态演示」的 Trace 与「计算分析」的激活 / Attention 来自真实 Hooks。
 - 3D 场景是用 Three.js 0.162 对静态 IR 的独立空间布局与交互（选择 / 展开 / 显隐 / 样式），
   不是执行轨迹的可视化；场景超过 500 个可见节点时会提示折叠模块或切换 2D。
 - Trace 目前仅支持 PyTorch 的 `inference` 与 `example_inputs()`（ONNX 返回 422
-  `TRACE_UNSUPPORTED_FORMAT`）；只保存 shape、dtype、顺序和耗时，不保存张量值。每次 Trace
-  在独立 worker 内重新导入模型代码，成功/异常都在 `finally` 中移除 hooks；前向异常会保存为
-  `status=failed` 的历史记录。没有在 API 进程中执行任何上传代码。
+  `TRACE_UNSUPPORTED_FORMAT`）；默认只保存 shape/dtype、顺序与耗时，V0.6 额外保存有上限的
+  激活统计、前 24 个样本值，以及模块需要时返回的 Attention 概率权重，不保存完整张量值。
+  每次 Trace 在独立 worker 内重新导入模型代码，成功/异常都在 `finally` 中移除 hooks；
+  前向异常会保存为 `status=failed` 的历史记录。没有在 API 进程中执行任何上传代码。
+- V0.6 的 FLOPs 是 `module_hooks_v1` 的**估算**而非 Profiler 或硬件实测：Linear/Conv2d 用
+  真实输入输出 shape，Normalization 与逐元素激活为近似，bias、FX 函数算子与融合容器
+  未计入。报告和页面都把估算（ESTIMATED）与 Trace 真实耗时（MEASURED）分栏。
 - PyTorch FX 使用示例输入（`example_inputs()`）时的 Shape 是静态推断出来的，不是 Hooks 采集的
   运行结果；未提供示例输入时维度显示未知。FX 无法跟踪动态控制流时只保留 `named_modules()`
   的模块树，不伪造边。

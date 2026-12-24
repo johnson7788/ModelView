@@ -16,6 +16,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 
 import { FlowAnimationPanel } from '../components/FlowAnimationPanel';
 import { GraphCanvas } from '../components/GraphCanvas';
+import { AnalysisPanel } from '../components/AnalysisPanel';
 import { ModelOutline } from '../components/ModelOutline';
 import { ModelStatsPanel } from '../components/ModelStatsPanel';
 import { NodeInspector } from '../components/NodeInspector';
@@ -133,7 +134,7 @@ function PendingWorkspace({
   );
 }
 
-type ViewMode = '3d' | '2d' | 'trace';
+type ViewMode = '3d' | '2d' | 'trace' | 'analysis';
 
 interface WorkspaceExplorerProps {
   record: ModelRecord;
@@ -317,9 +318,10 @@ function WorkspaceExplorer({ record, ir }: WorkspaceExplorerProps) {
                 <button
                   type="button"
                   role="tab"
-                  aria-selected="false"
-                  disabled
-                  title="计算分析将在 V0.6 提供"
+                  aria-selected={viewMode === 'analysis'}
+                  className={viewMode === 'analysis' ? 'is-active' : ''}
+                  title="参数、FLOPs、激活值、Attention 热力图与报告"
+                  onClick={() => setViewMode('analysis')}
                 >
                   <ChartNoAxesColumnIncreasing size={15} />
                   计算分析
@@ -327,7 +329,9 @@ function WorkspaceExplorer({ record, ir }: WorkspaceExplorerProps) {
               </div>
 
               <div className="nv-panel structure-card">
-                {viewMode === 'trace' ? (
+                {viewMode === 'analysis' ? (
+                  <AnalysisPanel ir={ir} onOpenTrace={() => setViewMode('trace')} />
+                ) : viewMode === 'trace' ? (
                   <TracePlaybackPanel ir={ir} />
                 ) : viewMode === '3d' ? (
                   <ThreeStructureScene ir={ir} playback={playback} />

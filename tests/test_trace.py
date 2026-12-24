@@ -65,6 +65,11 @@ def test_forward_trace_records_order_shapes_and_removes_hooks():
     assert trace.events[3].is_leaf is False
     assert trace.events[4].parent_event_id == trace.events[3].event_id
     assert trace.events[0].outputs[0].requires_grad is False
+    assert trace.events[0].outputs[0].stats is not None
+    assert trace.events[0].outputs[0].stats.mean is not None
+    assert trace.parameter_summary is not None
+    assert trace.parameter_summary.total == 3312
+    assert trace.parameter_summary.trainable == 3312
     assert all(event.duration_ms is not None and event.duration_ms >= 0 for event in trace.events)
     assert trace.inputs[0].name == "token_ids"
     assert trace.outputs[0].shape == [2, 8, 32]
@@ -158,6 +163,10 @@ def test_trace_api_persists_and_replays_without_reinference(client, settings):
     assert trace["mode"] == "inference"
     assert trace["input_source"] == "example_inputs"
     assert trace["event_count"] == 15
+    assert trace["parameter_summary"]["total"] == 3312
+    assert trace["parameter_summary"]["trainable"] == 3312
+    assert trace["flops_estimate"]["estimated_flops"] == 87808
+    assert trace["events"][0]["outputs"][0]["stats"]["mean"] is not None
     assert trace["events"][0]["node_id"] == "py:mod:embedding"
     assert trace["events"][0]["inputs"][0]["tensor_ref"] == "e0000:in:0"
     assert trace["events"][0]["outputs"][0]["tensor_ref"] == "e0000:out:0"

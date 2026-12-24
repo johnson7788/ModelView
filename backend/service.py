@@ -13,6 +13,7 @@ from fastapi import UploadFile
 
 from backend.core.config import Settings
 from backend.core.errors import ApiError, ParseFailure
+from backend.parsers.pytorch_analysis import estimate_flops
 from backend.parsers.pytorch_runner import parse_pytorch_isolated
 from backend.parsers.pytorch_trace_runner import run_pytorch_trace_isolated
 from backend.parsers.runner import parse_onnx_isolated
@@ -468,6 +469,11 @@ class ModelService:
                 exc.message,
             )
             raise ApiError(422, exc.code, exc.message) from exc
+
+        # The compute estimate is derived from the real leaf event shapes and
+        # the static IR (for Conv weight shapes); it never replaces measured data.
+        if trace.status == "completed":
+            trace.flops_estimate = estimate_flops(trace, self.get_ir_or_409(model_id))
 
         traces_dir = model_dir / "traces"
         traces_dir.mkdir(parents=True, exist_ok=True)

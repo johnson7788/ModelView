@@ -1,4 +1,4 @@
-# ModelView Studio 架构（V0.1 / V0.2 / V0.3 / V0.4 / V0.5）
+# ModelView Studio 架构（V0.1 / V0.2 / V0.3 / V0.4 / V0.5 / V0.6）
 
 ## 1. 一图看懂数据链路
 
@@ -160,8 +160,9 @@ POST /api/models/{id}/parse（202） ──► 后台任务 ModelService.parse_m
   `module_path/module_class`、`call_index`、`call_key`（`py:mod:fusion.image_norm#2`）、
   `parent_event_id`、`is_leaf`、`start_ms`、`duration_ms`、`inputs`/`outputs`。
 - `TraceTensor`：`tensor_ref`（如 `e0004:in:0` / `e0004:out:0`）、`dtype`、`shape`、`numel`、
-  `requires_grad`；**只保存元数据，不序列化张量值**。因此它是静态 IR 之外的独立运行记录，
-  同时能通过 node_id / call_key / tensor_ref 关联静态节点。
+  `requires_grad`，以及 V0.6 的 `stats`。**不序列化完整张量**；`stats` 只保存有限元统计与
+  前 24 个样本值（详见 §4.2）。因此它是静态 IR 之外的独立运行记录，同时能通过
+  node_id / call_key / tensor_ref 关联静态节点。
 - 同一模块多次调用（多模态样例的 `fusion.image_norm`）有不同 `call_index` 与 `call_key`；
   `sequence` 按进入顺序，`start_ms` / `duration_ms` 来自 `perf_counter_ns`。
 
@@ -176,6 +177,50 @@ POST /api/models/{id}/parse（202） ──► 后台任务 ModelService.parse_m
 `selectedNodeId` 指向 `event.node_id` 并由 `NodeInspector` 显示静态字段；点击事件会
 `timeline.progress(target/(n-1))` 跳到对应 step，右侧显示该次真实输入输出 tensor_ref、
 shape、dtype 与耗时。当前显示的 `trace` 是 API 返回的持久 JSON；刷新后从列表再次读取。
+
+### 4.2 模型内部分析（V0.6）
+
+**参数统计与框架核对**：`collect_forward_trace` 在 hook 之前拍一次参数快照：
+`named_parameters(remove_duplicate=True)` 的 tensor 数、`numel` 总和与 `requires_grad`
+之和写进 `TraceRun.parameter_summary{total,trainable,frozen,unique_tensors,shared_aliases}`。
+`shared_aliases` 来自 `named_parameters(remove_duplicate=False)` 与去重列表的差（例如
+`self.decoder = self.encoder` 的别名只算一份）；`unique_tensors` 按 `id(parameter)` 去重。
+前端 `AnalysisPanel` 把 `parameter_summary.total` 与 `ir.summary.total_parameters` 对比显示
+「框架核对 一致/不一致」，并把顶层各层 `parameters.total` 的和与总数对比。
+ONNX 没有 Trace 时不伪造可训练参数。
+
+**激活统计与特征向量**：`TraceTensor.stats`（`TraceTensorStats`）包含 `mean/std/min/max/abs_mean`
+与最多 24 个有限值样本，仅对浮点 tensor 且 `numel <= 2_000_000` 采集；超过上限或非浮点
+则 `stats=null`（前端显示为不可用，不猜值）。Embedding 区取 `module_class == Embedding` 事件
+的首个输出，用 `stats.sample` 的前 `shape[-1]` 个值绘制首个样本 / 首个 token 的向量。
+
+**Attention 权重**：`_attention_capture` 只接受已知有概率输出的 Attention 模块（类名包含
+`attention` 或 `nn.MultiheadAttention`）。hook 从输出 tuple 的第二项 / 4D 方形张量取
+`(batch, heads, queries, keys)`，或从 3D `(batch, queries, keys)` 作为单头；取第一个样本，
+每个头存为 `TraceAttention.heads[].values`，序列化前四舍五入 5 位。超过 16 头或 64 token
+则跳过。`TraceRun.attention[]` 以 event_id / node_id / call_index 关联事件。
+前端候选层来自 IR 的 `category=="attention"` 节点；候选里没有对应 capture 的（如 TinyText
+的 `encoder.attention`，未返回 probability tensor）全部列在「无法采集 Attention 权重的层」。
+多模态 `CrossModalAttentionFusion` 也按此规则被如实标注。分类器先判断容器 block 后缀再做
+attention 名称判断，避免 `SelfAttentionBlock` 被标为 attention 容器。
+
+**FLOPs 估算**：`backend/parsers/pytorch_analysis.py:estimate_flops(trace, ir)` 在 Trace 成功后
+（service 层）计算并写入 `trace.flops_estimate`。它只遍历 `is_leaf` 事件避免容器/子模块重复：
+Linear `2 × out_numel × in_features`；Conv2d `2 × out_numel × in_channels × kH × kW`
+（groups=1 假设）；Normalization `≈5 × out_numel`；逐元素激活 `≈4 × out_numel`；
+Embedding/Identity/Dropout 记 0。字段保留真实 `input_shapes`、逐事件 `layers[].formula`、
+`covered_events`、`uncovered_fx_ops`（来自 IR `metadata.fx_op` 为 call_function/call_method
+的节点及计数）、`uncovered_containers`（如 MultiheadAttention 容器融合）和
+`unsupported_leaves`。`notes` 明确 bias 加法、FX 算子和容器未计入，这不是 Profiler /
+硬件 benchmark 的实测。用户可下载带 `measured` / `estimated` 两块的 JSON 报告。
+
+**前端分析页**（[AnalysisPanel.tsx](../frontend/src/components/AnalysisPanel.tsx)）：
+挂载时 `listModelTraces` 选择最新 completed Trace，按需 `getModelTrace` 读取；无 Trace 时
+只显示可用的结构参数并提示去动态演示。依次展示参数统计、计算量估算、执行步骤 shape/dtype、
+Attention 层 / 头选择与热力图、真实激活（每个 leaf 输出可展开 mean/std/min/max + 样本条）、
+Embedding 向量、报告摘要与下载按钮。`docs/analysis-panel.png` 是 4 头 attention_demo 的
+真实采集截图。`examples/attention_demo` 是验证样例（`nn.MultiheadAttention`，4 heads，
+8 tokens，3280 params）。
 
 ## 5. 前端可见图算法
 

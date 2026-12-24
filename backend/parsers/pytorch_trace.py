@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import inspect
+import math
 import time
 import uuid
 from datetime import datetime, timezone
@@ -9,7 +10,15 @@ from typing import Any, Iterable
 import torch
 from torch import nn
 
-from backend.schemas.trace import TraceEvent, TraceRun, TraceTensor
+from backend.schemas.trace import (
+    TraceAttention,
+    TraceAttentionHead,
+    TraceEvent,
+    TraceParameterSummary,
+    TraceRun,
+    TraceTensor,
+    TraceTensorStats,
+)
 
 
 def _utc_now() -> str:
@@ -31,9 +40,39 @@ def _iter_tensors(value: Any) -> Iterable[torch.Tensor]:
             yield from _iter_tensors(item)
 
 
-def _observe(
-    value: Any, *, prefix: str, names: list[str] | None = None
-) -> list[TraceTensor]:
+def _safe_float(value: Any, digits: int = 6) -> float | None:
+    number = float(value)
+    if not math.isfinite(number):
+        return None
+    return round(number, digits)
+
+
+def _tensor_stats(tensor: torch.Tensor) -> TraceTensorStats | None:
+    """Aggregate real activation values without persisting the full tensor."""
+
+    if tensor.numel() == 0 or not torch.is_floating_point(tensor):
+        return None
+    if tensor.numel() > 2_000_000:
+        return None
+    try:
+        flat = tensor.detach().to(device="cpu", dtype=torch.float32).reshape(-1)
+        finite = flat[torch.isfinite(flat)]
+        if finite.numel() == 0:
+            return None
+        sample = [_safe_float(value) for value in finite[:24].tolist()]
+        return TraceTensorStats(
+            mean=_safe_float(finite.mean().item()),
+            std=_safe_float(finite.std(unbiased=False).item()),
+            min=_safe_float(finite.min().item()),
+            max=_safe_float(finite.max().item()),
+            abs_mean=_safe_float(finite.abs().mean().item()),
+            sample=[value for value in sample if value is not None],
+        )
+    except Exception:
+        return None
+
+
+def _observe(value: Any, *, prefix: str, names: list[str] | None = None) -> list[TraceTensor]:
     observations: list[TraceTensor] = []
     for index, tensor in enumerate(_iter_tensors(value)):
         observations.append(
@@ -44,9 +83,88 @@ def _observe(
                 shape=list(tensor.shape),
                 numel=int(tensor.numel()),
                 requires_grad=bool(tensor.requires_grad),
+                stats=_tensor_stats(tensor),
             )
         )
     return observations
+
+
+def _attention_capture(
+    event: TraceEvent,
+    module: nn.Module,
+    output: Any,
+) -> TraceAttention | None:
+    """Best-effort capture of attention probabilities for one module call.
+
+    Supported shapes are (batch, heads, queries, keys) and (batch, queries,
+    keys). Modules without probability outputs are simply unavailable and are
+    surfaced as such by the analysis view.
+    """
+
+    class_name = type(module).__name__.lower()
+    is_attention = "attention" in class_name or isinstance(module, nn.MultiheadAttention)
+    if not is_attention:
+        return None
+    weight_tensor: torch.Tensor | None = None
+    if isinstance(output, (tuple, list)) and len(output) >= 2 and isinstance(
+        output[1], torch.Tensor
+    ):
+        candidate = output[1]
+        if candidate.ndim in (3, 4) and candidate.shape[-1] == candidate.shape[-2]:
+            weight_tensor = candidate
+    if weight_tensor is None:
+        for candidate in _iter_tensors(output):
+            if candidate.ndim == 4 and candidate.shape[-1] == candidate.shape[-2]:
+                weight_tensor = candidate
+                break
+    if weight_tensor is None or weight_tensor.numel() == 0:
+        return None
+    try:
+        sample = weight_tensor[0].detach().to(device="cpu", dtype=torch.float32)
+        if weight_tensor.ndim == 3:
+            # (queries, keys) => single head (1, queries, keys)
+            sample = sample.unsqueeze(0)
+        if sample.ndim != 3:
+            return None
+        num_heads, query_length, key_length = (int(value) for value in sample.shape)
+        if num_heads > 16 or query_length > 64 or key_length > 64:
+            return None
+        heads: list[TraceAttentionHead] = []
+        for head_index in range(num_heads):
+            values = [
+                [_safe_float(value, 5) or 0.0 for value in row.tolist()]
+                for row in sample[head_index]
+            ]
+            heads.append(TraceAttentionHead(head_index=head_index, values=values))
+        return TraceAttention(
+            event_id=event.event_id,
+            node_id=event.node_id,
+            module_path=event.module_path,
+            module_class=event.module_class,
+            call_index=event.call_index,
+            num_heads=num_heads,
+            query_length=query_length,
+            key_length=key_length,
+            heads=heads,
+        )
+    except Exception:
+        return None
+
+
+def _parameter_summary(model: nn.Module) -> TraceParameterSummary:
+    unique = list(model.named_parameters())
+    every_name = list(model.named_parameters(remove_duplicate=False))
+    total = sum(parameter.numel() for _, parameter in unique)
+    trainable = sum(
+        parameter.numel() for _, parameter in unique if parameter.requires_grad
+    )
+    return TraceParameterSummary(
+        total=int(total),
+        trainable=int(trainable),
+        frozen=int(total - trainable),
+        unique_tensors=len({id(parameter) for _, parameter in unique}),
+        shared_aliases=max(0, len(every_name) - len(unique)),
+    )
 
 
 def _input_names(model: nn.Module, count: int) -> list[str]:
@@ -94,9 +212,11 @@ def collect_forward_trace(
     pending: dict[str, list[tuple[str, int]]] = {}
     active_stack: list[str] = []
     counters: dict[str, int] = {}
+    attention_captures: list[TraceAttention] = []
     handles: list[Any] = []
     sequence = 0
     failed_error: str | None = None
+    parameter_summary = _parameter_summary(model)
 
     def make_pre_hook(module_path: str):
         def pre_hook(module: nn.Module, args: tuple[Any, ...], kwargs: dict[str, Any]):
@@ -146,6 +266,9 @@ def collect_forward_trace(
                 (time.perf_counter_ns() - started_ns) / 1_000_000, 4
             )
             event.outputs = _observe(output, prefix=f"{event_id}:out")
+            captured = _attention_capture(event, module, output)
+            if captured is not None:
+                attention_captures.append(captured)
             if event_id in active_stack:
                 active_stack.remove(event_id)
 
@@ -183,6 +306,8 @@ def collect_forward_trace(
             handle.remove()
 
     events = sorted(events_by_id.values(), key=lambda event: event.sequence)
+    event_sequence = {event.event_id: event.sequence for event in events}
+    attention_captures.sort(key=lambda capture: event_sequence.get(capture.event_id, 0))
     total_ms = round((time.perf_counter() - run_start) * 1000, 3)
     return TraceRun(
         id=trace_id,
@@ -198,5 +323,7 @@ def collect_forward_trace(
         inputs=run_inputs,
         outputs=run_outputs,
         events=events,
+        attention=attention_captures,
+        parameter_summary=parameter_summary,
         error=failed_error,
     )
