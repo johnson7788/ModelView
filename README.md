@@ -1,6 +1,6 @@
 # ModelView Studio
 
-**AI 模型结构可视化与交互分析平台 · V0.1 / V0.2 / V0.3**
+**AI 模型结构可视化与交互分析平台 · V0.1 / V0.2 / V0.3 / V0.4 / V0.5**
 
 把一次真实的 ONNX 或 PyTorch 解析变成可查询、可拆解、可定位的霓虹结构工作台：从输入张量到预测头，
 每一层都来自文件里的节点与连接，而不是手绘的示意图。界面按提供的
@@ -8,9 +8,9 @@
 
 ![模型工作区：Transformer 结构概览](docs/model-workspace.png)
 
-> 当前完成 [todo.md](todo.md) 的 **V0.1 全部任务 + V0.2 的 7 项 PyTorch 导入任务 + V0.3 的
-> 10 项 Three.js 3D 结构探索任务**（41 / 70，58.6%）。真实前向回放、模型对比与分析报告仍属于后续版本。
-> 界面中标注「示例」「结构演示」的模块不冒充真实计算结果。
+> 当前完成 [todo.md](todo.md) 的 **V0.1 到 V0.5 共 51 / 70（72.9%）**，包括 V0.2 的 PyTorch 导入、
+> V0.3 的 Three.js 3D 结构探索，以及 V0.4/V0.5 的真实 Forward Hooks Trace 与 GSAP 回放。
+> 模型对比与分析报告仍属于后续版本；界面中标注「示例」「结构演示」的模块不冒充真实计算结果。
 
 ![PyTorch FX 工作区：真实模块树与源码行号](docs/model-workspace-pytorch.png)
 
@@ -42,6 +42,13 @@
   「示例」或「—」，不伪造未采集的数据。
 - **执行流程与模型统计**：底部流程卡片与时间轴按 IR 结构推导（标注「结构演示」），
   参数分布按顶层使用者的权重归属计算。
+- **真实 Forward Trace**：PyTorch 模型可点击「动态演示 → 运行前向 Trace」。隔离 worker 注册
+  Forward Hooks 执行一次 inference，记录每次模块调用的 sequence、call_index、耗时、真实输入/
+  输出 shape 与 dtype，并用 node_id / call_key / tensor_ref 关联静态 Model IR；成功或异常后
+  都移除 hooks。Trace 单独存于 `traces/<id>.json`，不改写静态 IR。
+- **GSAP 回放**：时间轴支持播放、暂停、继续、逐步、滑杆与速度；切换步骤会高亮当前节点，
+  右侧显示该次调用的真实张量信息并与静态字段分栏对照。刷新页面后可重新载入历史 Trace，
+  无需再次推理即可复现调用顺序。
 - **可回退的管理操作**：删除前确认，删除模型目录与结构缓存；解析失败可重试。
 
 ![节点检查器：搜索 Softmax，自动展开所在模块并查看真实维度](docs/softmax-inspector.png)
@@ -51,6 +58,8 @@
 ![PyTorch 源码映射：encoder.attention.q_proj 对应 model.py 第 19 行](docs/pytorch-source-map.png)
 
 ![Three.js 3D 结构：17 个可见节点、15 层拓扑带与模块分组](docs/model-workspace-3d-threejs.png)
+
+![动态演示：真实 Forward Trace、GSAP 时间轴与本次调用的真实输入输出](docs/trace-playback.png)
 
 ## 快速开始
 
@@ -140,6 +149,20 @@ Transformer，包含 36 个 ONNX 算子、45 条边、6 个推断模块（其中
 `weights.safetensors` 可选）。截图见 [MoE 工作区](docs/model-workspace-moe.png) 和
 [多模态工作区](docs/model-workspace-multimodal.png)。重新生成权重可运行各自的 `make_weights.py`。
 
+### 6. 真实 Trace 回放（V0.4 / V0.5）
+
+打开已解析的 PyTorch 模型，切到 **动态演示**，点击「运行前向 Trace」：
+
+1. 隔离 worker 执行 `example_inputs()` 的一次 `inference` 前向，生成 15 个 TinyTextModel hook 事件；
+   页面显示 model 版本、`inference` 模式、输入 `token_ids [2, 8] int64` 与总耗时。
+2. 调用列表按真实 sequence 排列并标出 call_index；点击「第 5 次调用 `encoder.attention.q_proj`」
+   同步高亮节点，右侧把「STATIC MODEL IR」和「REAL RUN · 本次调用」的 shape/dtype 分开显示，
+   并列出本事件输入输出 tensor_ref（例如 `e0004:in:0` / `e0004:out:0`）。
+3. 点击播放由 GSAP timeline 推进进度条；可暂停、继续、上一步/下一步、首尾、slider 与 0.5–2× 速度。
+4. 已保存的 Trace 在刷新后仍可从「历史 Trace」载入，调用顺序相同且不会重新运行模型。
+5. 目前只支持 PyTorch；ONNX 在动态演示页签上禁用并给出明确提示。仅使用 `example_inputs()`，
+   不保存张量值；trace 文件只含 shape/dtype/order/timing。
+
 ## 工程结构
 
 ```text
@@ -148,11 +171,15 @@ Transformer，包含 36 个 ONNX 算子、45 条边、6 个推断模块（其中
 │   ├── api/routes.py          # /api/models、/pytorch、/parse、/ir、/source、删除
 │   ├── core/                  # 配置、错误协议、日志
 │   ├── schemas/model_ir.py    # 前后端共用的 Model IR
+│   ├── schemas/trace.py       # TraceRun / TraceEvent / TraceTensor 格式
 │   ├── parsers/
 │   │   ├── onnx_parser.py     # ONNX → IR；Attention / FFN / Block 结构推断
 │   │   ├── pytorch_parser.py  # FX + 模块树 + 源码/参数；失败回退与 warnings
 │   │   ├── pytorch_worker.py  # PyTorch 代码只在此子进程导入、运行与加载权重
 │   │   ├── pytorch_runner.py  # PyTorch 超时、隔离环境与子进程管理
+│   │   ├── pytorch_trace.py   # Forward Hooks 采集 shape/dtype/order/timing
+│   │   ├── pytorch_trace_worker.py # 隔离前向执行与最多 30s 超时
+│   │   ├── pytorch_trace_runner.py
 │   │   ├── onnx_worker.py     # 子进程入口
 │   │   └── runner.py          # ONNX 超时与子进程管理
 │   ├── repository.py          # SQLite 元数据与解析状态
@@ -165,6 +192,8 @@ Transformer，包含 36 个 ONNX 算子、45 条边、6 个推断模块（其中
 │   ├── src/lib/modelInsight.ts # 结构流程、参数分布、排序的结构推导
 │   ├── src/lib/modelScene3D.ts # 3D 拓扑层 × 模块分组的纯函数布局
 │   ├── src/components/ThreeStructureScene.tsx # Three.js 场景、相机、OrbitControls、交互
+│   ├── src/components/TracePlaybackPanel.tsx  # 动态演示：运行、历史选择、GSAP 回放
+│   ├── src/types/trace.ts      # Trace 的 TypeScript 映射
 │   ├── src/visualization/     # 布局
 │   ├── src/stores/            # Zustand 工作区状态
 │   └── src/types/model.ts     # Model IR 的 TypeScript 映射
@@ -189,6 +218,9 @@ Transformer，包含 36 个 ONNX 算子、45 条边、6 个推断模块（其中
 | `POST` | `/api/models/{id}/parse` | 排队解析（`202`，后台执行） |
 | `GET` | `/api/models/{id}/ir` | 获取 Model IR；未就绪/失败时返回 `409` 和稳定错误码 |
 | `GET` | `/api/models/{id}/source` | 读取上传的 `model.py` 源码；ONNX 返回 404 `SOURCE_NOT_AVAILABLE` |
+| `POST` | `/api/models/{id}/trace` | 隔离执行一次 PyTorch inference 前向，保存并返回 `TraceRun` |
+| `GET` | `/api/models/{id}/traces` | 已保存 Trace 的摘要列表 |
+| `GET` | `/api/models/{id}/traces/{trace_id}` | 读取已保存 Trace，用于离线回放 |
 | `DELETE` | `/api/models/{id}` | 删除记录、模型文件与 IR 缓存 |
 
 错误统一为 `{"error": {"code": "...", "message": "..."}, "request_id": "..."}`；
@@ -212,7 +244,8 @@ pnpm build
 浏览器端到端脚本：[tests/e2e/smoke.cjs](tests/e2e/smoke.cjs)（ONNX 全链路）、
 [tests/e2e/pytorch.cjs](tests/e2e/pytorch.cjs)（PyTorch 导入 / 源码行号 / 版本切换）、
 [tests/e2e/three.cjs](tests/e2e/three.cjs)（Three.js 图层、外观、3D 选择、双击展开、2D 切换）
-与 [tests/e2e/architectures.cjs](tests/e2e/architectures.cjs)（MoE / 多模态 UI 导入）。
+、[tests/e2e/architectures.cjs](tests/e2e/architectures.cjs)（MoE / 多模态 UI 导入）与
+[tests/e2e/trace.cjs](tests/e2e/trace.cjs)（真实前向 Trace、GSAP 回放、刷新后离线回放）。
 它们需要本机已安装 Playwright 和 Chromium；无头模式脚本会启用 SwiftShader WebGL：
 
 ```bash
@@ -223,6 +256,7 @@ node tests/e2e/smoke.cjs
 node tests/e2e/pytorch.cjs
 node tests/e2e/three.cjs
 node tests/e2e/architectures.cjs
+node tests/e2e/trace.cjs
 ```
 
 ## 配置
@@ -247,11 +281,15 @@ node tests/e2e/architectures.cjs
   只读文件系统的操作系统沙箱。
 - 子图识别是结构推断，会明确标记 `inferred`，不声称能还原训练时的 Python 源码语义。
   `trainable` 在 ONNX 中无法可靠判断，检查器如实显示不可用。
-- 真实前向 Trace、真实 Attention 权重热力图、模型对比与导出等尚未实现，见
-  [todo.md](todo.md) 的 V0.4+ 任务。界面中的「注意力权重（示例）」是固定的示例数据，
-  「执行流程动画」是标注了「结构演示」的结构序列，二者都不是真实推理结果。
+- 真实 Attention 权重热力图、模型对比与导出等尚未实现，见 [todo.md](todo.md) 的 V0.6+ 任务。
+  界面中的「注意力权重（示例）」是固定的示例数据；底部「执行流程动画」仍是按 IR 推导的
+  「结构演示」，而「动态演示」中的 Trace 来自真实 Forward Hooks。
 - 3D 场景是用 Three.js 0.162 对静态 IR 的独立空间布局与交互（选择 / 展开 / 显隐 / 样式），
   不是执行轨迹的可视化；场景超过 500 个可见节点时会提示折叠模块或切换 2D。
+- Trace 目前仅支持 PyTorch 的 `inference` 与 `example_inputs()`（ONNX 返回 422
+  `TRACE_UNSUPPORTED_FORMAT`）；只保存 shape、dtype、顺序和耗时，不保存张量值。每次 Trace
+  在独立 worker 内重新导入模型代码，成功/异常都在 `finally` 中移除 hooks；前向异常会保存为
+  `status=failed` 的历史记录。没有在 API 进程中执行任何上传代码。
 - PyTorch FX 使用示例输入（`example_inputs()`）时的 Shape 是静态推断出来的，不是 Hooks 采集的
   运行结果；未提供示例输入时维度显示未知。FX 无法跟踪动态控制流时只保留 `named_modules()`
   的模块树，不伪造边。

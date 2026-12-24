@@ -33,6 +33,7 @@ PyTorch 的上游 wheel 内含多个第三方组件，许可表达见上表；�
 | @dagrejs/dagre | 3.1.5 | MIT | 保留声明 |
 | lucide-react | 1.95.0 | ISC | 保留声明 |
 | three | 0.162.0 | MIT | 保留 LICENSE；选用 0.162 以保留 WebGL1 兼容与无 WebGL2 环境回退 |
+| gsap | 3.15.1 | GreenSock Standard “no charge” license | 用于 Trace 回放时间轴；保留许可信息，商用/再分发前核对 https://gsap.com/standard-license |
 | @fontsource-variable/instrument-sans | 5.3.1 | OFL-1.1 | 可嵌入商用；不可单独售卖字体；保留 OFL 文本 |
 | @fontsource/instrument-serif | 5.3.1 | OFL-1.1 | 同上 |
 | @fontsource/jetbrains-mono | 5.3.1 | OFL-1.1 | 同上 |
@@ -54,7 +55,7 @@ PyTorch 的上游 wheel 内含多个第三方组件，许可表达见上表；�
 ### 传递依赖提示（`pnpm licenses list` 全量，2026-12-24）
 
 全量依赖共覆盖：MIT 161、Apache-2.0 15、ISC 18、BSD-2-Clause 5、BSD-3-Clause 3、
-OFL-1.1 3、BlueOak-1.0.0 2、MPL-2.0 2、CC-BY-4.0 1。
+OFL-1.1 3、BlueOak-1.0.0 2、MPL-2.0 2、CC-BY-4.0 1、GSAP Standard “no charge” 1。
 
 - 生产依赖（`--prod`）只有 MIT / ISC / BSD-3-Clause / OFL-1.1，**没有** GPL/AGPL/MPL。
 - `lightningcss` 与 `lightningcss-darwin-arm64`（MPL-2.0）只出现在开发/构建工具链；

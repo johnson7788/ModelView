@@ -20,6 +20,7 @@ import { ModelOutline } from '../components/ModelOutline';
 import { ModelStatsPanel } from '../components/ModelStatsPanel';
 import { NodeInspector } from '../components/NodeInspector';
 import { ThreeStructureScene } from '../components/ThreeStructureScene';
+import { TracePlaybackPanel } from '../components/TracePlaybackPanel';
 import { ModelInfoPanel, ModelLibraryPanel } from '../components/WorkspaceSidebar';
 import { getModel, getModelIR, listModels, parseModel, toErrorMessage } from '../lib/api';
 import { formatBytes, shortHash } from '../lib/format';
@@ -132,7 +133,7 @@ function PendingWorkspace({
   );
 }
 
-type ViewMode = '3d' | '2d';
+type ViewMode = '3d' | '2d' | 'trace';
 
 interface WorkspaceExplorerProps {
   record: ModelRecord;
@@ -300,9 +301,15 @@ function WorkspaceExplorer({ record, ir }: WorkspaceExplorerProps) {
                 <button
                   type="button"
                   role="tab"
-                  aria-selected="false"
-                  disabled
-                  title="动态演示将在 V0.5 提供"
+                  aria-selected={viewMode === 'trace'}
+                  className={viewMode === 'trace' ? 'is-active' : ''}
+                  disabled={ir.framework !== 'pytorch'}
+                  title={
+                    ir.framework === 'pytorch'
+                      ? '真实 Trace · 动态演示'
+                      : '真实前向 Trace 目前仅支持 PyTorch 模型'
+                  }
+                  onClick={() => setViewMode('trace')}
                 >
                   <Play size={14} />
                   动态演示
@@ -320,7 +327,9 @@ function WorkspaceExplorer({ record, ir }: WorkspaceExplorerProps) {
               </div>
 
               <div className="nv-panel structure-card">
-                {viewMode === '3d' ? (
+                {viewMode === 'trace' ? (
+                  <TracePlaybackPanel ir={ir} />
+                ) : viewMode === '3d' ? (
                   <ThreeStructureScene ir={ir} playback={playback} />
                 ) : (
                   <div className="structure-card__graph">

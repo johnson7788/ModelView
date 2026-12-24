@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, File, Form, Request, Response, UploadFile
+from starlette.concurrency import run_in_threadpool
 
 from backend.schemas.api import (
     HealthResponse,
@@ -11,6 +12,7 @@ from backend.schemas.api import (
     ModelSourceResponse,
 )
 from backend.schemas.model_ir import ModelIR
+from backend.schemas.trace import TraceListResponse, TraceRequest, TraceRun
 from backend.service import ModelService
 
 
@@ -80,6 +82,27 @@ async def get_model_ir(model_id: str, request: Request) -> ModelIR:
 @router.get("/models/{model_id}/source", response_model=ModelSourceResponse)
 async def get_model_source(model_id: str, request: Request) -> ModelSourceResponse:
     return ModelSourceResponse.model_validate(_service(request).get_source_or_404(model_id))
+
+
+@router.post("/models/{model_id}/trace", response_model=TraceRun, status_code=201)
+async def run_model_trace(
+    model_id: str,
+    request: Request,
+    payload: TraceRequest | None = None,
+) -> TraceRun:
+    mode = payload.mode if payload else "inference"
+    return await run_in_threadpool(_service(request).run_forward_trace, model_id, mode)
+
+
+@router.get("/models/{model_id}/traces", response_model=TraceListResponse)
+async def list_model_traces(model_id: str, request: Request) -> TraceListResponse:
+    items = _service(request).list_traces(model_id)
+    return TraceListResponse(items=items, total=len(items))
+
+
+@router.get("/models/{model_id}/traces/{trace_id}", response_model=TraceRun)
+async def get_model_trace(model_id: str, trace_id: str, request: Request) -> TraceRun:
+    return _service(request).get_trace_or_404(model_id, trace_id)
 
 
 @router.delete("/models/{model_id}", status_code=204)

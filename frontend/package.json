@@ -23,6 +23,7 @@
     "@fontsource/instrument-serif": "^5.3.1",
     "@fontsource/jetbrains-mono": "^5.3.1",
     "@xyflow/react": "^13.1.0",
+    "gsap": "^3.15.1",
     "lucide-react": "^1.95.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

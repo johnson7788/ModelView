@@ -1,4 +1,5 @@
 import type { ModelIR, ModelListResponse, ModelRecord, SourceFile } from '../types/model';
+import type { TraceListResponse, TraceRun } from '../types/trace';
 
 const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? '';
 
@@ -79,6 +80,24 @@ export async function uploadPytorchModel(
 
 export function getModelSource(modelId: string): Promise<{ files: SourceFile[] }> {
   return request<{ files: SourceFile[] }>(`/api/models/${encodeURIComponent(modelId)}/source`);
+}
+
+export function runModelTrace(modelId: string, mode: 'inference' = 'inference'): Promise<TraceRun> {
+  return request<TraceRun>(`/api/models/${encodeURIComponent(modelId)}/trace`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode }),
+  });
+}
+
+export function listModelTraces(modelId: string): Promise<TraceListResponse> {
+  return request<TraceListResponse>(`/api/models/${encodeURIComponent(modelId)}/traces`);
+}
+
+export function getModelTrace(modelId: string, traceId: string): Promise<TraceRun> {
+  return request<TraceRun>(
+    `/api/models/${encodeURIComponent(modelId)}/traces/${encodeURIComponent(traceId)}`,
+  );
 }
 
 export function parseModel(modelId: string): Promise<ModelRecord> {

@@ -1,4 +1,4 @@
-# ModelView Studio 架构（V0.1 / V0.2 / V0.3）
+# ModelView Studio 架构（V0.1 / V0.2 / V0.3 / V0.4 / V0.5）
 
 ## 1. 一图看懂数据链路
 
@@ -49,7 +49,7 @@ POST /api/models/{id}/parse（202） ──► 后台任务 ModelService.parse_m
 | `parameters[]` | 全局 initializer 列表：名称、dtype、shape、元素数、消费节点 |
 | `summary` | 节点/模块/边数量、参数量、输入输出数量 |
 | `source` / `layout` | 每个节点的预留扩展点（V0.1 为空）：原始源码位置、布局提示 |
-| `execution` | IR 上预留的运行记录槽位（V0.4 前为空），不会与静态属性混写 |
+| `execution` | IR 上的预留运行记录槽位；当前 Trace 单独存为 `traces/<id>.json`，不会与静态属性混写 |
 | `metadata` | 解析器版本、opset、形状推断 warnings 等 |
 
 **三种数据分开**：结构（节点/边/父子）、静态信息（shape/dtype/属性/参数量）、运行信息
@@ -133,6 +133,49 @@ POST /api/models/{id}/parse（202） ──► 后台任务 ModelService.parse_m
   仍是在子进程里执行的不可信 Python；项目只面向本机可信开发环境，不要直接暴露公网。
   公网部署应额外使用容器隔离、无网络、只读文件系统、seccomp/最小权限与资源配额。
   ONNX 仍是数据文件路径，不会执行上传的 Python 代码。
+
+### 4.1 隔离前向执行与 Trace（V0.4 / V0.5）
+
+`POST /api/models/{id}/trace` 在 `backend.parsers.pytorch_trace_runner` 的独立
+`pytorch_trace_worker` 子进程中执行 PyTorch 的一次 `inference` 前向（timeout、干净环境、
+无 CUDA）。它只有在模型已 `parsed` 且 `format=pytorch` 时可用；ONNX 返回 422
+`TRACE_UNSUPPORTED_FORMAT`。worker 仍从 `model.py` + `config.json` + 权重重建模型，调用
+`example_inputs()`，再 `torch.inference_mode()` 跑前向；API 进程从不 import 上传代码。
+
+**钩子与清理**：`backend/parsers/pytorch_trace.py:collect_forward_trace` 对除 root 外每个
+`named_module` 同时注册 `forward_pre_hook(..., with_kwargs=True)` 与
+`forward_hook(..., with_kwargs=True)`。pre-hook 分配 `event_id=e0000`、全局 `sequence`、
+每模块 `call_index`（1、2、...）与 `call_key`，父事件取当前调用栈顶；post-hook 写入
+`duration_ms` 和输出观测并从调用栈移除。异常时相关事件的 `duration_ms` 可为 `null`，
+整个 Trace 标 `status=failed` 并写 `error`。**`finally` 中对所有 handle 调用 `.remove()`**，
+成功与异常路径都保证 hooks 表恢复为空（单测直接检查 `_forward_hooks` / `_forward_pre_hooks`）。
+
+**Trace 格式**（[backend/schemas/trace.py](../backend/schemas/trace.py)）：
+
+- `TraceRun`：`schema_version=1`、`id`、`model_id/model_name/model_version`、`format`、
+  `mode="inference"`、`input_source="example_inputs"`、`status`、`created_at`、`duration_ms`、
+  `event_count`、`inputs`（本次输入 `name/shape/dtype/numel`）与 `outputs`、`events`、
+  `warnings`、`error`。
+- `TraceEvent`：`event_id`、`sequence`、`node_id`（`py:mod:<module path>`，与 Model IR 对齐）、
+  `module_path/module_class`、`call_index`、`call_key`（`py:mod:fusion.image_norm#2`）、
+  `parent_event_id`、`is_leaf`、`start_ms`、`duration_ms`、`inputs`/`outputs`。
+- `TraceTensor`：`tensor_ref`（如 `e0004:in:0` / `e0004:out:0`）、`dtype`、`shape`、`numel`、
+  `requires_grad`；**只保存元数据，不序列化张量值**。因此它是静态 IR 之外的独立运行记录，
+  同时能通过 node_id / call_key / tensor_ref 关联静态节点。
+- 同一模块多次调用（多模态样例的 `fusion.image_norm`）有不同 `call_index` 与 `call_key`；
+  `sequence` 按进入顺序，`start_ms` / `duration_ms` 来自 `perf_counter_ns`。
+
+**持久化与回放**：Trace JSON 放 `model_dir/traces/<trace_id>.json`，按 `created_at` 倒序列出
+（`GET .../traces`），按 id 读取（`GET .../traces/{id}`）。回放过程只有 GET，不会重新前向。
+`trace` 字段不写入 `ir.json`；静态 `shape_source=inferred` 与运行 `TraceTensor.shape/dtype`
+各自保留，界面用「STATIC MODEL IR」与「REAL RUN · 本次调用」两列对照。
+
+**前端回放**（[TracePlaybackPanel.tsx](../frontend/src/components/TracePlaybackPanel.tsx)）：
+「动态演示」页签仅在 PyTorch 模型启用。`gsap.timeline` 的 onUpdate 把离散步骤的
+`Math.round(progress.value)` 写回 `index`（带暂停、播放/继续、seek、速度），同时将
+`selectedNodeId` 指向 `event.node_id` 并由 `NodeInspector` 显示静态字段；点击事件会
+`timeline.progress(target/(n-1))` 跳到对应 step，右侧显示该次真实输入输出 tensor_ref、
+shape、dtype 与耗时。当前显示的 `trace` 是 API 返回的持久 JSON；刷新后从列表再次读取。
 
 ## 5. 前端可见图算法
 
@@ -223,5 +266,6 @@ Model IR、`getVisibleNodeIds` 和 `buildVisibleEdges` —— 2D 与 3D 的可�
   FX 失败时 fallback 到模块树，不要改 2D 渲染器。
 - **3D（V0.3，已实现）**：Three.js 场景消费同一 IR 的 `nodes/edges` 并沿用 `expandedModules`；
   后续 3D 效果可替换 `modelScene3D.ts` 的布局或 `ThreeStructureScene` 的渲染层而不改解析器。
-- **Trace（V0.4）**：写 `execution` 字段而不是覆盖静态 Shape。
+- **Trace（V0.4 / V0.5，已实现）**：单独的 `traces/<id>.json` 与 `TraceRun` schema；
+  后续可把真实输入值/更丰富执行数据放入独立运行记录，不要把运行 Shape 写回静态 IR。
 - **对比（V0.7）**：在 IR 上做节点匹配与差异，2D/3D 共用差异集合。

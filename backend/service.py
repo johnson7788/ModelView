@@ -14,10 +14,12 @@ from fastapi import UploadFile
 from backend.core.config import Settings
 from backend.core.errors import ApiError, ParseFailure
 from backend.parsers.pytorch_runner import parse_pytorch_isolated
+from backend.parsers.pytorch_trace_runner import run_pytorch_trace_isolated
 from backend.parsers.runner import parse_onnx_isolated
 from backend.repository import ModelRepository, utc_now
 from backend.schemas.api import ModelArtifact, ModelRecord, ParseError, ParseStatus
 from backend.schemas.model_ir import ModelIR, ModelSummary
+from backend.schemas.trace import TraceRun, TraceSummary
 
 
 logger = logging.getLogger(__name__)
@@ -413,3 +415,125 @@ class ModelService:
                 }
             ]
         }
+
+    def run_forward_trace(self, model_id: str, mode: str = "inference") -> TraceRun:
+        """Run one real isolated forward pass and persist its shape/timing trace."""
+
+        record = self.get_model_or_404(model_id)
+        if record.parse_status != "parsed":
+            raise ApiError(409, "MODEL_NOT_PARSED", "模型尚未解析完成，不能执行前向。")
+        if record.format != "pytorch":
+            raise ApiError(
+                422,
+                "TRACE_UNSUPPORTED_FORMAT",
+                "真实前向执行目前仅支持 PyTorch 模型；ONNX 模型仍可使用结构演示。",
+            )
+        if mode != "inference":
+            raise ApiError(422, "TRACE_MODE_UNSUPPORTED", "当前仅支持 inference 运行模式。")
+
+        model_dir = self.settings.model_dir(model_id)
+        code_path = model_dir / "model.py"
+        if not code_path.is_file():
+            raise ApiError(409, "MODEL_FILE_MISSING", "PyTorch 模型代码已不存在，请重新上传。")
+        config_path = model_dir / "config.json"
+        weights_path = next(
+            (
+                path
+                for path in (model_dir / "weights.safetensors", model_dir / "weights.pt")
+                if path.is_file()
+            ),
+            None,
+        )
+        code_artifact = next(
+            (artifact for artifact in record.artifacts if artifact.role == "code"), None
+        )
+        try:
+            trace = run_pytorch_trace_isolated(
+                code_path=code_path,
+                code_filename=code_artifact.filename if code_artifact else record.original_filename,
+                config_path=config_path if config_path.is_file() else None,
+                weights_path=weights_path,
+                model_id=model_id,
+                name=record.name,
+                version=record.version,
+                mode=mode,
+                traces_dir=model_dir / "traces",
+                timeout_seconds=self.settings.parse_timeout_seconds,
+            )
+        except ParseFailure as exc:
+            logger.warning(
+                "trace_failed model_id=%s code=%s message=%s",
+                model_id,
+                exc.code,
+                exc.message,
+            )
+            raise ApiError(422, exc.code, exc.message) from exc
+
+        traces_dir = model_dir / "traces"
+        traces_dir.mkdir(parents=True, exist_ok=True)
+        target = traces_dir / f"{trace.id}.json"
+        temp = traces_dir / f".{trace.id}.{uuid.uuid4().hex[:8]}.tmp"
+        try:
+            temp.write_text(
+                json.dumps(trace.model_dump(mode="json"), ensure_ascii=False),
+                encoding="utf-8",
+            )
+            os.replace(temp, target)
+        except OSError:
+            temp.unlink(missing_ok=True)
+            raise ApiError(500, "TRACE_WRITE_FAILED", "无法保存前向执行记录，请检查磁盘空间。")
+        logger.info(
+            "trace_done model_id=%s trace_id=%s events=%s duration_ms=%s status=%s",
+            model_id,
+            trace.id,
+            trace.event_count,
+            trace.duration_ms,
+            trace.status,
+        )
+        return trace
+
+    def list_traces(self, model_id: str) -> list[TraceSummary]:
+        self.get_model_or_404(model_id)
+        traces_dir = self.settings.model_dir(model_id) / "traces"
+        if not traces_dir.is_dir():
+            return []
+        summaries: list[TraceSummary] = []
+        for path in traces_dir.glob("*.json"):
+            try:
+                trace = TraceRun.model_validate_json(path.read_text(encoding="utf-8"))
+            except Exception:
+                logger.warning("trace_read_failed model_id=%s file=%s", model_id, path.name)
+                continue
+            summaries.append(_trace_summary(trace))
+        summaries.sort(key=lambda item: (item.created_at, item.id), reverse=True)
+        return summaries
+
+    def get_trace_or_404(self, model_id: str, trace_id: str) -> TraceRun:
+        self.get_model_or_404(model_id)
+        if not trace_id or any(char not in "0123456789abcdef" for char in trace_id):
+            raise ApiError(404, "TRACE_NOT_FOUND", "找不到该前向执行记录。")
+        path = self.settings.model_dir(model_id) / "traces" / f"{trace_id}.json"
+        if not path.is_file():
+            raise ApiError(404, "TRACE_NOT_FOUND", "找不到该前向执行记录。")
+        try:
+            return TraceRun.model_validate_json(path.read_text(encoding="utf-8"))
+        except Exception:
+            logger.exception("trace_read_failed model_id=%s trace_id=%s", model_id, trace_id)
+            raise ApiError(500, "TRACE_CORRUPTED", "前向执行记录已损坏，请重新运行。")
+
+
+def _trace_summary(trace: TraceRun) -> TraceSummary:
+    return TraceSummary(
+        id=trace.id,
+        model_id=trace.model_id,
+        model_name=trace.model_name,
+        model_version=trace.model_version,
+        format=trace.format,
+        mode=trace.mode,
+        input_source=trace.input_source,
+        status=trace.status,
+        created_at=trace.created_at,
+        duration_ms=trace.duration_ms,
+        event_count=trace.event_count,
+        error=trace.error,
+    )
