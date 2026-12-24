@@ -1,0 +1,66 @@
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import APIRouter, BackgroundTasks, File, Form, Request, Response, UploadFile
+
+from backend.schemas.api import HealthResponse, ModelListResponse, ModelRecord
+from backend.schemas.model_ir import ModelIR
+from backend.service import ModelService
+
+
+router = APIRouter()
+
+
+def _service(request: Request) -> ModelService:
+    return request.app.state.service
+
+
+@router.get("/health", response_model=HealthResponse)
+async def health() -> HealthResponse:
+    return HealthResponse()
+
+
+@router.get("/models", response_model=ModelListResponse)
+async def list_models(request: Request) -> ModelListResponse:
+    items = _service(request).list_models()
+    return ModelListResponse(items=items, total=len(items))
+
+
+@router.post("/models", response_model=ModelRecord, status_code=201)
+async def upload_model(
+    request: Request,
+    file: Annotated[UploadFile, File(description="ONNX model file")],
+    name: Annotated[str | None, Form()] = None,
+    version: Annotated[str | None, Form()] = None,
+) -> ModelRecord:
+    return await _service(request).save_upload(file, name, version)
+
+
+@router.get("/models/{model_id}", response_model=ModelRecord)
+async def get_model(model_id: str, request: Request) -> ModelRecord:
+    return _service(request).get_model_or_404(model_id)
+
+
+@router.post("/models/{model_id}/parse", response_model=ModelRecord, status_code=202)
+async def parse_model(
+    model_id: str, request: Request, background_tasks: BackgroundTasks
+) -> ModelRecord:
+    service = _service(request)
+    record = service.get_model_or_404(model_id)
+    if record.parse_status == "parsing":
+        return record
+    record = service.mark_parsing(model_id)
+    background_tasks.add_task(service.parse_model, model_id)
+    return record
+
+
+@router.get("/models/{model_id}/ir", response_model=ModelIR)
+async def get_model_ir(model_id: str, request: Request) -> ModelIR:
+    return _service(request).get_ir_or_409(model_id)
+
+
+@router.delete("/models/{model_id}", status_code=204)
+async def delete_model(model_id: str, request: Request) -> Response:
+    _service(request).delete_model(model_id)
+    return Response(status_code=204)

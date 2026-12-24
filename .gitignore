@@ -1,0 +1,22 @@
+.venv/
+.uv-cache/
+.e2e-data/
+.pnpm-store/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.DS_Store
+
+# Runtime model storage (tests use temporary directories)
+backend/data/models/
+backend/data/modelview.sqlite3*
+backend/data/tmp/
+
+# Local environment files
+.env
+.env.local
