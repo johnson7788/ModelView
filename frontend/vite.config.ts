@@ -16,6 +16,17 @@ export default defineConfig({
     port: 4173,
     proxy: { '/api': { target: backend, changeOrigin: true } },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('/node_modules/three/')) return 'three-vendor';
+          if (id.includes('/node_modules/@xyflow/')) return 'react-flow-vendor';
+          return undefined;
+        },
+      },
+    },
+  },
   test: {
     environment: 'node',
     include: ['src/**/*.test.ts'],

@@ -8,9 +8,11 @@
 
 ![模型工作区：Transformer 结构概览](docs/model-workspace.png)
 
-> 当前完成 [todo.md](todo.md) 的 **V0.1 到 V1.0 共 70 / 70（100%）**：真实 Forward Hooks Trace、
+> 开发任务完成 [todo.md](todo.md) 的 **V0.1 到 V1.0 共 70 / 70**：真实 Forward Hooks Trace、
 > GSAP 回放、模型内部分析、双版本/双模型对比、2D/3D 差异高亮、SVG/PNG/JSON 导出与工作区恢复
-> 均已实现。界面中标注「示例」「结构演示」的模块不冒充真实计算结果。
+> 均已实现。**当前为 V1.0 RC**（独立复核后的性能 / 漏判 / 连接 / 分包整改见
+> [docs/rc-acceptance.md](docs/rc-acceptance.md)）；正式验收仍待用户自有 ReactionT5 / Uni-Mol 真实模型。
+> 界面中标注「示例」「结构演示」的模块不冒充真实计算结果。
 
 ![PyTorch FX 工作区：真实模块树与源码行号](docs/model-workspace-pytorch.png)
 
@@ -216,8 +218,9 @@ Transformer，包含 36 个 ONNX 算子、45 条边、6 个推断模块（其中
    v2 的改动是 hidden_dim 32→48、vocab 32→40、序列 8→10、ReLU→GELU、移除 `k_proj`、
    交换 Attention / FFN 顺序、新增 `post_norm`、`head` 改名 `classifier`。
 2. **确定性差异**：节点新增 1、删除 1、修改 22、未确定 1 对（`head` ↔ `classifier`，相似度
-   0.54）；连接新增 8、删除 8、修改 1。修改项展开可看到 `op_type`、`inputs`、`outputs`、
-   `parameters.total` 等具体字段。未确定的匹配不会被说成已确定的新增/删除。
+   0.54）；普通边新增 7、删除 7、修改 0，另有 4 条与不确定节点相连的边标为「未确定连接」。
+   修改项展开可看到 `op_type`、`inputs`、`outputs`、`parent_id`、`children`、
+   `parameters.trainable`、`parameters.details` 等具体字段。未确定的匹配不会被说成已确定的新增/删除。
 3. **指标表**：层数 1 → 1、参数 3.3K → 3.9K（+552）、输入 `token_ids int64 [2,8]` →
    `[2,10]`、输出 `[2,8,32]` → `[2,10,40]`、FLOPs 87.8K → 128K（+40.2K，需双方有 Trace）。
 4. **2D / 3D 同一差异集**：`modelDiff.ts` 产出 `DiffOverlay`，React Flow 节点/边与 Three.js
@@ -233,6 +236,20 @@ Transformer，包含 36 个 ONNX 算子、45 条边、6 个推断模块（其中
    `planWorkspaceRestore` 拒绝或过滤。e2e 也核对了保存的 v1 版本号。
 7. 部署、全新 `MODELVIEW_DATA_DIR` 的冷启动验收以及前后端拆分说明见
    [docs/deployment.md](docs/deployment.md)。
+
+### 9. V1.0 RC 复核整改
+
+- 对比模糊匹配从逐轮 O(n²) 重算改为「kind / op_type / depth 分组 + 单次相似度缓存 +
+  全局排序」；超大桶按结构 / 名称缩候选到每节点 32 个，并输出候选数 stats。
+  1000 / 5000 节点回归通过，5000×5000 合成本机约 0.5s。
+- `parent_id`、`children`、`parameters.trainable`、`parameters.details`（dtype / shape /
+  count）现在参与修改判断；uncertain 节点不再进入边匹配映射，相关连接标为「未确定」。
+- 联合图会重映射 removed / uncertain-left 边的端点，并断言所有边均有节点目标。
+- ≥600 节点对比走 Web Worker；路由与重型面板懒加载；入口 JS 1.29MB→258KB，
+  three / React Flow 单独 vendor chunk，>500KB chunk 警告消失。
+- 官方 ResNet-50 通过完整 FX 图验收；官方 BERT 12 层 / T5 6+6 层通过模块树与参数验收，
+  但明确记录 `FX_TRACE_FAILED` fallback（0 edges）。详情与仍未完成的真实科研模型验收见
+  [docs/rc-acceptance.md](docs/rc-acceptance.md)。
 
 ## 工程结构
 
@@ -263,6 +280,8 @@ Transformer，包含 36 个 ONNX 算子、45 条边、6 个推断模块（其中
 │   ├── src/pages/ModelComparePage.tsx  # 模型对比：选择版本、指标、差异清单与 2D/3D 舞台
 │   ├── src/lib/graph.ts       # 可见节点、边重映射、搜索的纯函数
 │   ├── src/lib/modelDiff.ts   # 节点匹配、差异分类、不确定匹配、可见边投影
+│   ├── src/lib/modelDiffAsync.ts # ≥600 节点时转 Worker，支持 AbortSignal
+│   ├── src/workers/modelDiff.worker.ts # 大型模型对比离线计算
 │   ├── src/lib/modelExport.ts # SVG/PNG 结构图与 Model IR JSON 导出/校验
 │   ├── src/lib/workspacePersistence.ts # v1 工作区快照 schema 与恢复计划
 │   ├── src/lib/modelInsight.ts # 结构流程、参数分布、排序的结构推导
@@ -282,6 +301,7 @@ Transformer，包含 36 个 ONNX 算子、45 条边、6 个推断模块（其中
 ├── examples/attention_demo/   # V0.6 4 头 Attention 权重采集样例（3280 参数）
 ├── examples/compare_demo_v2/   # V0.7 已知改动对比样例（v2：19 算子 / 3,864 参数）
 ├── tests/                     # API 与解析器测试
+├── tests/test_real_models.py  # 可选：官方 ResNet-50 / BERT / T5 真实架构验收
 ├── docs/                      # 架构、依赖许可证、截图
 └── todo.md                    # 开发清单与当前完成百分比
 ```

@@ -132,6 +132,20 @@ done
 2026-12-24 在空 `MODELVIEW_DATA_DIR`、空浏览器存储下按此顺序运行，七套脚本全部通过；
 另以 `pnpm build` 的 static `dist` + `vite preview` 对新构建做本机冷启动检查。
 
+### 可选真实架构验收
+
+`tests/test_real_models.py` 使用官方 `transformers` 的 BERT（12 层）/ T5（6+6 层）与
+官方 `torchvision` 的 ResNet-50 类；未安装依赖时自动 skip。它不是默认运行依赖，需要时：
+
+```bash
+uv pip install transformers torchvision
+.venv/bin/python -m pytest tests/test_real_models.py
+```
+
+截至 V1.0 RC：ResNet-50 是完整 FX 图验收；BERT / T5 触发 `FX_TRACE_FAILED` 并显式回退
+模块树（0 edges），所以只验收模块层级 / 参数 / Trace。真实 ReactionT5、Uni-Mol 权重仍未
+验收；这些边界见 [rc-acceptance.md](rc-acceptance.md)。
+
 ## 6. 快速故障排查
 
 - 前端请求 `/api` 得到 404 / 连接拒绝：确认后端在 `127.0.0.1:8000`，或把 Nginx 的

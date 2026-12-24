@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ModelEdge, ModelIR, ModelNode, TensorSpec } from '../types/model';
-import { buildDiffOverlay, buildModelDiff } from './modelDiff';
+import { MODEL_DIFF_LIMITS, buildDiffOverlay, buildModelDiff } from './modelDiff';
 
 function tensor(dtype: string, shape: number[]): TensorSpec {
   return { name: 'x', dtype, shape, shape_source: 'inferred', role: 'activation' };
@@ -175,4 +175,149 @@ describe('buildModelDiff', () => {
     expect(view.overlay.nodeStatus.new).toBe('added');
     expect(view.overlay.nodeStatus.same).toBe('unchanged');
   });
+
+  it('detects parent/children movement, trainable changes, and weight detail shape changes', () => {
+    const left = ir(
+      [
+        node('encoder', 'encoder', {
+          kind: 'module',
+          op_type: 'Encoder',
+          category: 'block',
+          children: ['x'],
+        }),
+        node('decoder', 'decoder', {
+          kind: 'module',
+          op_type: 'Decoder',
+          category: 'block',
+          children: [],
+        }),
+        node('x', 'x', {
+          parent_id: 'encoder',
+          parameters: { total: 4, trainable: 4, weight_names: ['w'] },
+        }),
+      ],
+      [],
+    );
+    const right = ir(
+      [
+        node('encoder', 'encoder', {
+          kind: 'module',
+          op_type: 'Encoder',
+          category: 'block',
+          children: [],
+        }),
+        node('decoder', 'decoder', {
+          kind: 'module',
+          op_type: 'Decoder',
+          category: 'block',
+          children: ['x'],
+        }),
+        node('x', 'x', {
+          parent_id: 'decoder',
+          parameters: { total: 4, trainable: 2, weight_names: ['w'] },
+        }),
+      ],
+      [],
+    );
+    left.parameters = [{ name: 'w', dtype: 'float32', shape: [2, 2], count: 4, consumers: ['x'] }];
+    right.parameters = [{ name: 'w', dtype: 'float32', shape: [1, 4], count: 4, consumers: ['x'] }];
+    const diff = buildModelDiff(left, right);
+    const moved = diff.nodes.find((item) => item.leftId === 'x');
+    expect(moved?.status).toBe('modified');
+    expect(moved?.changes.map((change) => change.field)).toEqual(
+      expect.arrayContaining(['parent_id', 'parameters.trainable', 'parameters.details']),
+    );
+    expect(
+      diff.nodes
+        .find((item) => item.leftId === 'encoder')
+        ?.changes.some((change) => change.field === 'children'),
+    ).toBe(true);
+    expect(
+      diff.nodes
+        .find((item) => item.leftId === 'decoder')
+        ?.changes.some((change) => change.field === 'children'),
+    ).toBe(true);
+  });
+
+  it('propagates uncertain node matching to every touching connection', () => {
+    const left = ir([node('a', 'a'), node('u', 'foo')], [edge('e0', 'a', 'u')]);
+    const right = ir([node('a', 'a'), node('v', 'bar')], [edge('e0', 'a', 'v')]);
+    const diff = buildModelDiff(left, right);
+    expect(diff.summary.nodes.uncertain).toBe(1);
+    expect(diff.summary.edges).toEqual({
+      unchanged: 0,
+      added: 0,
+      removed: 0,
+      modified: 0,
+      uncertain: 2,
+    });
+    expect(diff.edgeStatusByLeftId.e0).toBe('uncertain');
+    expect(diff.edgeStatusByRightId.e0).toBe('uncertain');
+    expect(new Set(diff.edges.map((item) => item.key)).size).toBe(diff.edges.length);
+    const view = buildDiffOverlay(left, right, diff);
+    expect(view.overlay.nodeStatus.u).toBe('uncertain');
+    expect(view.overlay.nodeStatus.v).toBe('uncertain');
+    const ids = new Set(view.ir.nodes.map((item) => item.id));
+    expect(view.ir.edges.every((item) => ids.has(item.source) && ids.has(item.target))).toBe(true);
+    expect(
+      view.ir.edges.filter((item) => view.overlay.edgeStatus[item.id] === 'uncertain'),
+    ).toHaveLength(2);
+  });
+
+  it('remaps a removed edge endpoint through a confirmed fuzzy node match', () => {
+    const left = ir(
+      [
+        node('l_anchor', 'encoder.layer.projection'),
+        node('l_removed', 'old tail', {
+          op_type: 'Dropout',
+          category: 'other',
+          inputs: [tensor('float32', [9, 9])],
+          outputs: [tensor('float32', [9, 9])],
+          parameters: null,
+        }),
+      ],
+      [edge('e1', 'l_anchor', 'l_removed')],
+    );
+    const right = ir([node('r_anchor', 'encoder.layer.proj')], []);
+    const diff = buildModelDiff(left, right);
+    expect(diff.nodeStatusByRightId.r_anchor).toBe('modified');
+    const view = buildDiffOverlay(left, right, diff);
+    const ids = new Set(view.ir.nodes.map((item) => item.id));
+    expect(ids.has('l_removed')).toBe(true);
+    const remapped = view.ir.edges.find((item) => item.id === 'diff-left:e1');
+    expect(remapped?.source).toBe('r_anchor');
+    expect(remapped?.target).toBe('l_removed');
+    expect(view.ir.edges.every((item) => ids.has(item.source) && ids.has(item.target))).toBe(true);
+  });
+
+  it('bounds fuzzy candidate work for 1000-node models and uses the limited path', () => {
+    const leftNodes = Array.from({ length: 1000 }, (_, index) =>
+      node(`l${index}`, `layer${index}`),
+    );
+    const rightNodes = Array.from({ length: 1000 }, (_, index) =>
+      node(`r${index}`, `layer${index}`),
+    );
+    const diff = buildModelDiff(ir(leftNodes, []), ir(rightNodes, []));
+    expect(diff.stats.candidateComparisons).toBeLessThanOrEqual(
+      1000 * MODEL_DIFF_LIMITS.maxCandidatesPerNode,
+    );
+    expect(diff.stats.candidateLimitHit).toBe(true);
+  });
+
+  it('bounds fuzzy candidate work for 5000-node models (regression against O(n³))', () => {
+    const leftNodes = Array.from({ length: 5000 }, (_, index) =>
+      node(`l${index}`, `layer${index}`),
+    );
+    const rightNodes = Array.from({ length: 5000 }, (_, index) =>
+      node(`r${index}`, `layer${index}`),
+    );
+    const started = performance.now();
+    const diff = buildModelDiff(ir(leftNodes, []), ir(rightNodes, []));
+    const elapsedMs = performance.now() - started;
+    expect(diff.stats.candidateComparisons).toBeLessThanOrEqual(
+      5000 * MODEL_DIFF_LIMITS.maxCandidatesPerNode,
+    );
+    expect(diff.stats.candidateLimitHit).toBe(true);
+    expect(elapsedMs).toBeLessThan(8000);
+  }, 20000);
 });

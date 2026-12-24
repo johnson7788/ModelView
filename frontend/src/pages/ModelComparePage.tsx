@@ -17,7 +17,6 @@ import { getModelIR, getModelTrace, listModelTraces, listModels, toErrorMessage 
 import {
   DIFF_STATUS_COLOR,
   buildDiffOverlay,
-  buildModelDiff,
   edgeStatusLabel,
   nodeStatusLabel,
   type DiffStatus,
@@ -25,6 +24,7 @@ import {
   type ModelDiff,
   type NodeDiff,
 } from '../lib/modelDiff';
+import { buildModelDiffAsync } from '../lib/modelDiffAsync';
 import { formatCompactNumber, formatInteger, formatTensor } from '../lib/format';
 import { useFlowPlayback } from '../lib/useFlowPlayback';
 import { useWorkspaceStore } from '../stores/workspaceStore';
@@ -85,7 +85,7 @@ function ChangeDetails({ changes }: { changes: NodeDiff['changes'] }) {
   if (changes.length === 0) return null;
   return (
     <div className="compare-change-details">
-      {changes.slice(0, 4).map((change) => (
+      {changes.slice(0, 8).map((change) => (
         <div key={change.field}>
           <code>{change.field}</code>
           <span>{change.left}</span>
@@ -93,7 +93,7 @@ function ChangeDetails({ changes }: { changes: NodeDiff['changes'] }) {
           <span>{change.right}</span>
         </div>
       ))}
-      {changes.length > 4 && <small>还有 {changes.length - 4} 个字段变化</small>}
+      {changes.length > 8 && <small>还有 {changes.length - 8} 个字段变化</small>}
     </div>
   );
 }
@@ -160,6 +160,7 @@ function EdgeDiffList({ diff }: { diff: ModelDiff }) {
             </code>
           </summary>
           <p>
+            {edge.reason && `${edge.reason} · `}
             {edge.right &&
               `右 tensor: ${edge.right.tensor} · ports ${edge.right.source_port} → ${edge.right.target_port}`}
             {!edge.right &&
@@ -286,6 +287,12 @@ export function ModelComparePage() {
   const [error, setError] = useState<string | null>(null);
   const [flops, setFlops] = useState<FlopPair>({ left: null, right: null, loading: false });
   const [view, setView] = useState<CompareView>('2d');
+  const [diffResult, setDiffResult] = useState<{
+    forPair: { left: ModelIR; right: ModelIR };
+    value: ModelDiff;
+  } | null>(null);
+  const [diffLoading, setDiffLoading] = useState(false);
+  const [diffError, setDiffError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -394,7 +401,38 @@ export function ModelComparePage() {
     };
   }, [leftId, rightId]);
 
-  const diff = useMemo(() => (pair ? buildModelDiff(pair.left, pair.right) : null), [pair]);
+  useEffect(() => {
+    if (!pair) {
+      setDiffResult(null);
+      setDiffLoading(false);
+      setDiffError(null);
+      return;
+    }
+    const forPair = pair;
+    const controller = new AbortController();
+    let active = true;
+    setDiffResult(null);
+    setDiffLoading(true);
+    setDiffError(null);
+    void buildModelDiffAsync(forPair.left, forPair.right, controller.signal)
+      .then((nextDiff) => {
+        if (active) setDiffResult({ forPair, value: nextDiff });
+      })
+      .catch((caught: unknown) => {
+        if (active && (caught as Error).name !== 'AbortError') {
+          setDiffError(toErrorMessage(caught));
+        }
+      })
+      .finally(() => {
+        if (active) setDiffLoading(false);
+      });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [pair]);
+
+  const diff = diffResult?.forPair === pair ? diffResult.value : null;
   const overlay = useMemo(
     () => (pair && diff ? buildDiffOverlay(pair.left, pair.right, diff) : null),
     [pair, diff],
@@ -503,9 +541,9 @@ export function ModelComparePage() {
             </Link>
           </div>
         )}
-        {error && (
+        {(error || diffError) && (
           <div className="trace-error" role="alert">
-            <TriangleAlert size={14} /> {error}
+            <TriangleAlert size={14} /> {error ?? diffError}
           </div>
         )}
         {loading && (
@@ -643,6 +681,14 @@ export function ModelComparePage() {
                   </b>{' '}
                   新增 / 删除 / 修改
                 </span>
+                {diff.summary.edges.uncertain > 0 && (
+                  <span>
+                    未确定连接 <b>{diff.summary.edges.uncertain}</b>
+                  </span>
+                )}
+                <span title="分组后实际计算的候选相似度次数（带缓存上限）">
+                  候选比较 <b>{diff.stats.candidateComparisons}</b>
+                </span>
               </div>
             </section>
 
@@ -655,7 +701,17 @@ export function ModelComparePage() {
             />
           </>
         )}
-        {!loading && pair && !diff && <div className="compare-loading">正在计算差异…</div>}
+        {!loading && pair && !diff && !diffError && (
+          <div className="compare-loading">
+            {diffLoading ? (
+              <>
+                <LoaderCircle size={18} className="spin" /> 正在后台计算差异…
+              </>
+            ) : (
+              '等待差异计算…'
+            )}
+          </div>
+        )}
       </main>
     </ReactFlowProvider>
   );

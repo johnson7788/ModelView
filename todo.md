@@ -4,9 +4,11 @@
 
 ## 当前进度
 
-**总进度：70 / 70（100%） · V0.1–V0.6 全部完成 · 本轮 V0.7 + V1.0：10 / 10（100%）**
+**开发任务：70 / 70（100%） · V1.0 RC 整改完成 · 正式验收：待用户自有真实模型确认**
 
-最后更新：2026-12-24。V0.1 到 V1.0 的 **70 项任务全部完成**并通过自动化验收：模型对比、2D/3D 差异高亮、SVG/PNG/JSON 导出、工作区恢复、端到端回归与部署文档均已落地。
+最后更新：2026-12-24。V0.1 到 V1.0 的 70 项开发任务均已完成自动化验收；根据独立复核意见完成
+V1.0 RC 整改（对比性能、层级/参数漏判、未确定连接、联合图端点、真实模型验收、分包），
+但**开发任务 70/70 不等于正式产品验收通过**；ReactionT5 / Uni-Mol 等用户自有科研模型仍需单独确认。
 
 | 阶段 | 已完成 / 总数 | 阶段进度 |
 | --- | ---: | ---: |
@@ -20,7 +22,8 @@
 | Phase 7 · 模型对比与发布 | 10 / 10 | 100% |
 | **合计** | **70 / 70** | **100%** |
 
-验收证据：后端 `pytest` 36 项通过，前端 `pnpm test` 33 项通过，`pnpm lint` / `typecheck` / `build` 通过；
+验收证据：后端 `pytest` 39 项通过（含可选 `transformers`/`torchvision` 真实架构 3 项，缺依赖时 skip），
+前端 `pnpm test` 40 项通过，`pnpm lint` / `typecheck` / `build` 通过；
 `tests/e2e/smoke.cjs`、`pytorch.cjs`、`three.cjs`、`architectures.cjs`、`trace.cjs`、`analysis.cjs`、`compare.cjs`
 七套浏览器端到端通过（含同模型双版本对比、2D/3D 同一差异集、SVG/PNG/JSON 导出、刷新后恢复工作区）。界面截图见 `README.md` 与 `docs/`。
 
@@ -33,6 +36,7 @@
 - 2026-12-24 · 完成 V0.4 + V0.5 共 10 项前向执行与回放：隔离前向入口、Forward Hooks 清理、真实 Shape/dtype、调用序号与耗时、Trace 格式、GSAP 时间轴回放、调用详情与保存重放。**进度 51 / 70（72.9%）**。
 - 2026-12-24 · 完成 V0.6 的 9 项模型内部分析：参数量 / 可训练参数 / 共享权重去重、顶层逐层参数与框架核对、按执行步骤 Shape/dtype、真实激活统计、Embedding 向量、逐层逐头 Attention 热力图、可审计的 FLOPs 估算（含未覆盖算子）以及 measured / estimated 分栏的下载报告。**进度 60 / 70（85.7%）**。
 - 2026-12-24 · 完成 V0.7 + V1.0 共 10 项对比与发布：同模型 v1/v2 与两个模型的同屏选择、节点匹配与 1 对未确定关系、节点/边新增删除修改、层数/参数/输入输出维度/计算量对比、2D/3D 共享差异高亮、SVG/PNG/结构 JSON 导出与校验、工作区保存恢复以及新环境部署文档。**进度 70 / 70（100%）**。
+- 2026-12-24 · 按独立复核意见完成 V1.0 RC 整改：对比候选分组/缓存/上限（5000 节点测试 ~0.5s，候选 ≤160k）、补父/子层级与 trainable/参数明细差异、uncertain 传播到连接并重映射 union 图删除边、Worker + 路由懒加载（入口 JS 1.29MB→258KB）；真实 BERT/T5 验收明确记录 FX fallback 边界。**开发任务 70/70；正式验收仍待用户自有模型**。
 
 ## V0.1 验收路径
 
@@ -107,8 +111,10 @@
    hidden_dim 32→48、vocab 32→40、序列 8→10、ReLU→GELU、移除 k_proj、交换 Attention/FFN
    顺序、新增 post_norm、head 改名为 classifier。
 2. 差异结果：节点新增 1（`encoder.post_norm`）、删除 1（`encoder.attention.k_proj`）、
-   修改 22、未确定 1 对（`head` ↔ `classifier`，相似度 0.54）；边新增 8 / 删除 8 / 修改 1。
-   修改节点精确列出 `op_type`、`inputs`、`outputs` 或 `parameters.total` 等变化。
+   修改 22、未确定 1 对（`head` ↔ `classifier`，相似度 0.54）；普通边新增 7 / 删除 7 / 修改 0，
+   另有 4 条连接因端点未确定而标为「未确定连接」（不再错误显示为相同）。
+   修改节点精确列出 `op_type`、`inputs`、`outputs`、`parent_id`、`children`、
+   `parameters.trainable` 或 `parameters.details` 等变化。
 3. 指标对比：参数 3.3K → 3.9K（+552），层数 1 → 1，输入 `token_ids [2,8]` → `[2,10]`，
    输出 `[2,8,32]` → `[2,10,40]`，两个 Trace 的估算 FLOPs 87.8K → 128K（+40.2K）。
 4. 2D 与 3D 使用同一 `DiffOverlay`：新增 / 删除 / 修改 / 未确定四色映射到节点与连接；
@@ -123,6 +129,23 @@
    会被 `planWorkspaceRestore` 拒绝（单测覆盖）。
 7. 新环境步骤见 [docs/deployment.md](docs/deployment.md)；从空 `MODELVIEW_DATA_DIR` 启动后，
    七套 e2e 依序覆盖导入 → 解析 → 分析 → 对比 → 导出 → 保存恢复。
+
+## V1.0 RC 整改记录（独立复核后）
+
+- 对比模糊匹配从每轮 O(n²)+重算改为「kind/op_type/层级分组 → 相似度只计算一次 → 全局排序」；
+  超大桶再按结构/名称缩候选到每节点 32 个，`stats.candidateComparisons` 可审计。
+  1000 / 5000 节点测试分别 ≤32k / ≤160k 次，5000 节点本机一次运行 ~0.5s。
+- 节点差异补齐 `parent_id`、`children`、`parameters.trainable`、`parameters.details`（dtype/shape/count）。
+- `uncertain` 节点对不再进入边匹配映射；所有与不确定节点相连的边标 uncertain 并带原因。
+- `buildDiffOverlay` 为 removed/uncertain 的左侧边重建端点（经过 confirmed pair 映射）并断言无悬空边。
+- 大型对比（两侧合计 ≥600 节点）走 `modelDiff.worker.ts`；切换模型会 `AbortController` 终止旧 worker。
+- 路由页 / AnalysisPanel / TracePlaybackPanel / ThreeStructureScene 懒加载；three 与 React Flow 单独
+  vendor chunk；入口 JS 1,293,799→257,552 bytes（gzip 382,505→82,790），>500KB 构建警告消失。
+- 真实架构验收（可选依赖 `transformers`、`torchvision`）：ResNet-50 143 ops / 24 modules / 160 edges /
+  25,557,032 params，FX 无 warning；官方 BERT 12 层、T5 6+6 层模块树与参数数通过，
+  但仍触发 `FX_TRACE_FAILED`/`DYNAMIC_CONTROL_FLOW` 并回退模块树（0 edges），这是明确边界。
+- **尚未完成**：用户自有 ReactionT5 / Uni-Mol 权重、真实大型训练模型的完整图 / Trace / 数值交叉验证。
+  结论：**V1.0 RC**，不是“正式 100% 验收”。
 
 ## Phase 0 · P0 · 项目初始化
 

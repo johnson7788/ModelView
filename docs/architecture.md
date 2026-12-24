@@ -300,21 +300,41 @@ Model IR、`getVisibleNodeIds` 和 `buildVisibleEdges` —— 2D 与 3D 的可�
 
 **差异引擎**在 [frontend/src/lib/modelDiff.ts](../frontend/src/lib/modelDiff.ts)：
 
-1. 先按 node id 做 exact match；同 id 节点比较 `name`、`op_type`、`category`、`kind`、
-   inputs / outputs 的 dtype+shape 签名、`parameters.total` 与 attributes，有变化即 `modified`。
-2. 剩余节点按相似度贪心匹配：同 kind、同 op_type、同 category、同输入/输出签名、同参数量、
-   父节点已配对、名称 token 相似度加权。只有 `score≥0.80`、名称相似度≥0.35 且相对左右候选
-   都有 0.06 以上 margin 才按「模糊匹配」接受；否则把最佳候选标为 `uncertain` 并记入
-   `uncertainPairs`，绝不强行当新增+删除。剩余左→removed、右→added。
-3. 连接比较先把左右端点经节点配对映射到同侧 id，再按 `source→target + tensor + ports`
-   签名匹配；端点相同但 tensor/port 改的是 `modified`，只在一侧的分别 added/removed。
-   removed/added 的 React key 加 `left:` / `right:` 前缀，避免两侧相同数字 id 冲突。
-4. `buildModelDiff` 输出 `summary.nodes/edges` 计数、`uncertainPairs` 以及
-   byLeftId/byRightId 状态映射。`buildDiffOverlay(left,right,diff)` 以右模型为基准，
-   把左侧 removed 节点以 ghost 加进联合图，同时保留右模型节点标识；返回
-   `{nodeStatus, edgeStatus}`。可见边由 `buildVisibleEdges` 聚合为 `ve:<source>→<target>`，
-   故 `projectVisibleEdgeStatus` 将所有原始边的状态投影到当前展开状态的可见边（一个可见边
-   聚合到多种变化时标 `modified`），2D 与 3D 用同一份投影。
+1. 先按 node id 做 exact match。后续在已知节点配对上下文中重算 `textChanges`：除
+   `name` / `op_type` / `category` / `kind` / `io_role`、inputs / outputs dtype+shape 签名、
+   `parameters.total` / `trainable`、attributes 外，还比较 `parent_id`、`children`（子节点经
+   pair map 后排序比较）和 `parameters.details`（每个 weight name 的 dtype / shape / count）。
+   一个节点被移动到别的父模块、更换子模块或权重 shape 变化都会是 `modified`，不会漏成相同。
+2. 剩余节点按 `kind | op_type | depth` 分组。每个 bucket 预计算一次相似度并缓存到候选列表，
+   按全局分数降序扫描；只有 `score≥0.80`、名称相似度≥0.35 且相对左右第二候选都有 0.06
+   margin 才接收模糊匹配，否则标 `uncertain` 并记入 `uncertainPairs`，不强行当新增+删除。
+   若 bucket 的 `L×R > 12000`，用结构 / 名称子桶并把每节点候选限制到 32 个；`stats`
+   返回 `candidateComparisons`、`candidateBuckets`、`truncatedBuckets`、`candidateLimitHit`。
+   因此不再有每轮重算的 O(n³)；1000 节点 ≤32k、5000 节点 ≤160k 候选比较的回归测试通过。
+3. 连接比较只用**已确认**的节点对做端点映射，uncertain pair 不再进入映射表；任何端点属于
+   uncertain 节点的边直接成为 `uncertain` 并带 reason（左右各自保留，不再误报 unchanged /
+   modified）。其余边按 `source→target + tensor + ports` 签名匹配；端点相同但 tensor / port
+   改的是 `modified`，只在一侧的分别 added / removed。removed / added 的 React key 加
+   `left:` / `right:` 前缀，避免两侧相同数字 id 冲突。
+4. `buildModelDiff` 输出 `summary.nodes/edges` 计数、`uncertainPairs`、byLeftId/byRightId
+   映射和 `stats`。`buildDiffOverlay(left,right,diff)` 以右模型为基准，把左侧 removed 与
+   uncertain-left 节点以 ghost 加入联合图并返回 `{nodeStatus, edgeStatus}`。删除 / 未确定的
+   左边缘会先用 confirmed pair map 重映射端点再写入（`diff-left:<id>`），并断言全部边两端
+   都在 union 节点里，修复模糊匹配后“删除连接挂在旧 id 上”的悬空边问题。可见边由
+   `buildVisibleEdges` 聚合成 `ve:<source>→<target>`；`projectVisibleEdgeStatus` 将原边投影到
+   当前展开状态的可见边，2D 与 3D 用同一份投影。
+
+**异步入口**：[`modelDiffAsync.ts`](../frontend/src/lib/modelDiffAsync.ts) 在两侧节点合计
+≥600 时用 `new Worker(new URL('../workers/modelDiff.worker.ts', import.meta.url))` 把纯计算
+放入 `modelDiff.worker.ts`；切换模型用 `AbortController` 终止旧 worker，小于阈值走同步
+`Promise.resolve(buildModelDiff(...))`。worker 产物是独立 chunk，不阻塞主线程。
+
+**懒加载与分包**：[App.tsx](../frontend/src/App.tsx) 对三个路由页面使用 `React.lazy`；
+[ModelWorkspacePage.tsx](../frontend/src/pages/ModelWorkspacePage.tsx) 对 AnalysisPanel、
+TracePlaybackPanel、ThreeStructureScene 使用 `React.lazy` + Suspense；`vite.config.ts`
+把 `three` 与 `@xyflow/react` 分别放入 `three-vendor` / `react-flow-vendor`。入口 JS 从
+1,293,799 B（gzip 382,505）降到 257,552 B（gzip 82,790），大块只在进入相应视图时加载，
+构建不再报 >500kB chunk 警告（依赖的 module directive 提示仍存在但不影响构建）。
 
 **对比页**在 [ModelComparePage.tsx](../frontend/src/pages/ModelComparePage.tsx)：
 `/compare?left=ID&right=ID` 同时拉两个 `getModelIR`，并在 `listModelTraces` 后取最新

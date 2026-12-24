@@ -11,17 +11,14 @@ import {
   TriangleAlert,
   Workflow,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
 import { FlowAnimationPanel } from '../components/FlowAnimationPanel';
 import { GraphCanvas } from '../components/GraphCanvas';
-import { AnalysisPanel } from '../components/AnalysisPanel';
 import { ModelOutline } from '../components/ModelOutline';
 import { ModelStatsPanel } from '../components/ModelStatsPanel';
 import { NodeInspector } from '../components/NodeInspector';
-import { ThreeStructureScene } from '../components/ThreeStructureScene';
-import { TracePlaybackPanel } from '../components/TracePlaybackPanel';
 import { ModelInfoPanel, ModelLibraryPanel } from '../components/WorkspaceSidebar';
 import { WorkspaceToolbar } from '../components/WorkspaceToolbar';
 import { getModel, getModelIR, listModels, parseModel, toErrorMessage } from '../lib/api';
@@ -33,6 +30,20 @@ import type { WorkspaceView } from '../lib/workspacePersistence';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import type { ModelIR, ModelRecord } from '../types/model';
 import type { ModelFlowEdge, ModelFlowNode } from '../visualization/layouts/dagreLayout';
+
+const AnalysisPanel = lazy(() =>
+  import('../components/AnalysisPanel').then((module) => ({ default: module.AnalysisPanel })),
+);
+const TracePlaybackPanel = lazy(() =>
+  import('../components/TracePlaybackPanel').then((module) => ({
+    default: module.TracePlaybackPanel,
+  })),
+);
+const ThreeStructureScene = lazy(() =>
+  import('../components/ThreeStructureScene').then((module) => ({
+    default: module.ThreeStructureScene,
+  })),
+);
 
 function WorkspaceMessage({
   title,
@@ -334,17 +345,19 @@ function WorkspaceExplorer({ record, ir }: WorkspaceExplorerProps) {
               </div>
 
               <div className="nv-panel structure-card">
-                {viewMode === 'analysis' ? (
-                  <AnalysisPanel ir={ir} onOpenTrace={() => setViewMode('trace')} />
-                ) : viewMode === 'trace' ? (
-                  <TracePlaybackPanel ir={ir} />
-                ) : viewMode === '3d' ? (
-                  <ThreeStructureScene ir={ir} playback={playback} />
-                ) : (
-                  <div className="structure-card__graph">
-                    <GraphCanvas ir={ir} />
-                  </div>
-                )}
+                <Suspense fallback={<div className="nv-panel-loading">正在加载视图模块…</div>}>
+                  {viewMode === 'analysis' ? (
+                    <AnalysisPanel ir={ir} onOpenTrace={() => setViewMode('trace')} />
+                  ) : viewMode === 'trace' ? (
+                    <TracePlaybackPanel ir={ir} />
+                  ) : viewMode === '3d' ? (
+                    <ThreeStructureScene ir={ir} playback={playback} />
+                  ) : (
+                    <div className="structure-card__graph">
+                      <GraphCanvas ir={ir} />
+                    </div>
+                  )}
+                </Suspense>
               </div>
             </div>
 

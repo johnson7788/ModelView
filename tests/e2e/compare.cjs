@@ -146,6 +146,8 @@ async function main() {
     const countsText = (await page.locator('.compare-counts').textContent()).replace(/\s+/g, ' ');
     must(countsText.includes('新增 1') && countsText.includes('删除 1') && countsText.includes('修改 22'), 'node diff counts mismatch');
     must(countsText.includes('未确定 1 对'), 'uncertain pair count missing');
+    must(countsText.includes('未确定连接 4'), 'uncertain connection propagation missing');
+    must(countsText.includes('候选比较 1'), 'bounded candidate count missing');
     must((await page.locator('.compare-node-item').first().getAttribute('data-diff-status')) !== null, 'node status markers missing');
     must((await page.locator('.compare-node-item[data-diff-status="added"] strong').innerText()).includes('encoder.post_norm'), 'added node missing');
     must((await page.locator('.compare-node-item[data-diff-status="removed"] strong').innerText()).includes('encoder.attention.k_proj'), 'removed node missing');
@@ -153,10 +155,19 @@ async function main() {
     must((await page.locator('.compare-uncertain-box').innerText()).includes('head'), 'uncertain head pair missing');
     must((await page.locator('.compare-uncertain-box').innerText()).includes('classifier'), 'uncertain classifier pair missing');
     must((await page.locator('.compare-node-list').getAttribute('data-node-diff-count')) === '25', 'node diff list incomplete');
+    const embeddingItem = page.locator('.compare-node-item').filter({ hasText: /^embedding/ }).first();
+    await embeddingItem.locator('summary').click();
+    const embeddingChanges = await embeddingItem.innerText();
+    must(embeddingChanges.includes('parameters.trainable'), 'trainable change missing from inspector');
+    must(embeddingChanges.includes('parameters.details'), 'parameter detail change missing from inspector');
 
     await page.locator('.compare-diff-panel').getByRole('tab', { name: /连接差异/ }).click();
-    must((await page.locator('.compare-edge-list').getAttribute('data-edge-diff-count')) === '17', 'edge diff list count mismatch');
-    must((await page.locator('.compare-edge-item[data-diff-status="modified"]').count()) === 1, 'modified edge missing');
+    must((await page.locator('.compare-edge-list').getAttribute('data-edge-diff-count')) === '18', 'edge diff list count mismatch');
+    must((await page.locator('.compare-edge-item[data-diff-status="modified"]').count()) === 0, 'modified edge count mismatch');
+    must((await page.locator('.compare-edge-item[data-diff-status="uncertain"]').count()) === 4, 'uncertain edge propagation missing');
+    const uncertainEdge = page.locator('.compare-edge-item[data-diff-status="uncertain"]').first();
+    await uncertainEdge.locator('summary').click();
+    must((await uncertainEdge.innerText()).includes('未确定匹配'), 'uncertain edge reason missing');
     await page.locator('.compare-diff-panel').getByRole('tab', { name: /节点差异/ }).click();
     console.log('✓ two versions loaded together; deterministic node/edge diff summary is 1 add / 1 remove / 22 modify / 1 uncertain pair');
 
@@ -175,6 +186,7 @@ async function main() {
     must(map2d['py:mod:encoder.post_norm'] === 'added', '2D added node not highlighted');
     must(map2d['py:mod:encoder.attention'] === 'modified', '2D modified node not highlighted');
     must(map2d['py:mod:classifier'] === 'uncertain', '2D uncertain node not highlighted');
+    must(map2d['py:mod:head'] === 'uncertain', '2D uncertain left ghost not highlighted');
     must(!('py:mod:encoder.attention.k_proj' in map2d), 'nested removed node should need explicit expansion');
     await page.screenshot({ path: path.join(ROOT, 'docs/model-compare.png') });
 
