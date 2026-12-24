@@ -66,6 +66,25 @@ async function waitForNodeCount(page, count) {
   );
 }
 
+async function waitForEdgeCount(page, count) {
+  await page.waitForFunction(
+    (expected) => document.querySelectorAll('.react-flow__edge').length === expected,
+    count,
+    { timeout: 8000 },
+  );
+}
+
+async function waitForNodeName(page, name) {
+  await page.waitForFunction(
+    (expected) =>
+      [...document.querySelectorAll('.mv-node__name')].some(
+        (element) => element.textContent?.trim() === expected,
+      ),
+    name,
+    { timeout: 8000 },
+  );
+}
+
 async function currentNames(page) {
   return (await page.locator('.mv-node__name').allInnerTexts()).map((name) => name.trim()).sort();
 }
@@ -128,7 +147,7 @@ async function main() {
   try {
     await page.goto(`${BASE_URL}/library`, { waitUntil: 'networkidle' });
     await page.locator('h1').waitFor();
-    assert((await page.locator('h1').innerText()).includes('看见模型'), 'library heading missing');
+    assert((await page.locator('h1').innerText()).includes('模型探索'), 'library heading missing');
 
     // Upload through the real file input and wait for the parse state to settle.
     await page.locator('input[type=file]').setInputFiles(DEMO_PATH);
@@ -146,9 +165,34 @@ async function main() {
     const href = await openLink.getAttribute('href');
     modelId = href.split('/').pop();
     await openLink.click();
-    await page.waitForSelector('.workspace-page');
+    await page.waitForSelector('.nv-studio-page');
+    await page.waitForTimeout(900);
+    assert((await page.locator('.scene3d').count()) === 1, '3D structure stage missing');
+    assert((await page.locator('.scene3d__group').count()) === 2, 'expected two transformer block stacks');
+    assert((await page.locator('.detail-identity__copy h3').innerText()).includes('Attention'), 'default module detail missing');
+    assert((await page.locator('.scene3d__step-count').innerText()).trim() === '3 / 5', 'default structural step is not block index');
+    console.log('✓ neon workbench default: 3D structure, module detail and structural playback');
+
+    // The top-bar global search should also find module nodes while in a model workspace.
+    await page.getByLabel('全局搜索').fill('Softmax');
+    await page.getByLabel('全局搜索').press('Enter');
+    await page.waitForFunction(() => document.querySelectorAll('.outline-result').length === 2);
+    assert(page.url().includes('?q=Softmax'), 'global search did not update the workspace query');
+    await page.getByLabel('全局搜索').fill('');
+    await page.getByLabel('全局搜索').press('Enter');
+    await page.waitForFunction(() => document.querySelectorAll('.outline-result').length === 0);
+    console.log('✓ global search routes model results and workspace module searches');
+
+    // Enter the functional 2D graph; the selected module is focused.
+    await page.locator('.nv-view-tabs button').filter({ hasText: '2D 结构图' }).click();
+    await page.waitForSelector('.react-flow__node');
+    await waitForNodeCount(page, 17);
+    assert((await page.locator('.mv-node.is-selected .mv-node__name').innerText()).trim() === 'Attention', '2D view did not preserve selected Attention');
+
+    // Collapse all modules for the readable overview baseline.
+    await page.locator('.graph-tool[aria-label="折叠全部模块"]').click();
     await waitForNodeCount(page, 6);
-    await page.waitForTimeout(500);
+    await page.waitForTimeout(350);
 
     const initialNames = await currentNames(page);
     assert(initialNames.includes('Transformer block'), 'block module missing');
@@ -178,11 +222,14 @@ async function main() {
     );
     await page.waitForTimeout(500);
     assert((await page.locator('.mv-node.is-selected').count()) === 1, 'expected one highlighted node');
-    const inspector = await page.locator('.inspector').innerText();
-    assert(inspector.includes('TENSOR SIGNATURE'), 'inspector tensor section missing');
+    const inspector = await page.locator('.detail-panel').innerText();
+    assert(inspector.includes('注意力权重（示例）'), 'inspector heatmap section missing');
     assert(inspector.includes('[batch, 8, 8]'), 'inspector shape missing');
-    assert(inspector.includes('float32'), 'inspector dtype missing');
-    assert(inspector.includes('axis'), 'inspector operator attribute missing');
+    await page.locator('.detail-tabs button').filter({ hasText: '可视化' }).click();
+    assert((await page.locator('.detail-panel').innerText()).includes('float32'), 'inspector dtype missing');
+    await page.locator('.detail-tabs button').filter({ hasText: '参数' }).click();
+    assert((await page.locator('.detail-panel').innerText()).includes('axis'), 'inspector operator attribute missing');
+    await page.locator('.detail-tabs button').filter({ hasText: '概览' }).click();
     const selectedName = (await page.locator('.mv-node.is-selected .mv-node__name').innerText()).trim();
     const attentionNumber = selectedName.startsWith('L1') ? '1' : '2';
     console.log(`✓ search expands ancestors and focuses ${selectedName}`);
@@ -194,10 +241,10 @@ async function main() {
     if ((await scaleNode.count()) === 1) {
       await scaleNode.click();
       await page.waitForFunction(
-        (expected) => document.querySelector('.inspector-title h2')?.textContent === expected,
+        (expected) => document.querySelector('.detail-identity__copy h3')?.textContent === expected,
         `L${attentionNumber} · Scale`,
       );
-      assert((await page.locator('.inspector').innerText()).includes('PARAMETERS'), 'weighted Scale node lacks parameters');
+      assert((await page.locator('.detail-panel').innerText()).includes('参数量'), 'weighted Scale node lacks parameters');
       console.log('✓ canvas node click updates the inspector');
     }
 
@@ -215,13 +262,15 @@ async function main() {
     const beforeDoubleClick = await page.locator('.react-flow__node').count();
     await page.locator('.mv-node.is-selected').dblclick();
     await waitForNodeCount(page, beforeDoubleClick + 3);
+    await waitForNodeName(page, 'L2 · Softmax');
+    await page.waitForTimeout(120);
     assert((await currentNames(page)).includes('L2 · Softmax'), 'double-click did not expand Attention 2');
     console.log('✓ double-click Attention 2 expands its four visible children');
 
     // Collapse everything and verify the overview returns to its original edge topology.
-    await page.locator('.graph-tool').filter({ hasText: '折叠' }).click();
+    await page.locator('.graph-tool[aria-label="折叠全部模块"]').click();
     await waitForNodeCount(page, 6);
-    assert((await page.locator('.react-flow__edge').count()) === initialEdgeCount, 'edge count changed after collapse all');
+    await waitForEdgeCount(page, initialEdgeCount);
     assert(JSON.stringify(await currentNames(page)) === JSON.stringify(initialNames), 'node set changed after collapse all');
     await page.getByLabel('搜索模型节点').fill('');
     await page.waitForSelector('.outline-chevron[aria-label="展开 Transformer block 2"]');
@@ -235,13 +284,13 @@ async function main() {
     await waitForNodeCount(page, 20);
     await page.locator('.outline-chevron[aria-label="折叠 Transformer block 2"]').click();
     await waitForNodeCount(page, 6);
-    assert((await page.locator('.react-flow__edge').count()) === initialEdgeCount, 'edges leaked when collapsing parent block');
+    await waitForEdgeCount(page, initialEdgeCount);
     assert(JSON.stringify(await currentNames(page)) === JSON.stringify(initialNames), 'hidden child leaked after parent collapse');
     console.log('✓ nested expand → parent collapse hides descendants and keeps edge count intact');
 
     // Return to the library and exercise the invalid-model error + retry path.
-    await page.locator('.back-link').click();
-    await page.waitForSelector('.library-shell');
+    await page.locator('.nv-brand').click();
+    await page.waitForSelector('.nv-library-page');
     const brokenName = `E2E Broken ${Date.now()}`;
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'modelview-e2e-'));
     const brokenPath = path.join(tmpDir, 'broken.onnx');

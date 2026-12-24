@@ -71,6 +71,7 @@ export function makeFixtureIR(): ModelIR {
       parent_id: 'module:attn',
       inputs: [x],
       outputs: [qk],
+      metadata: { onnx_index: 0 },
     }),
     testNode({
       id: 'op:b',
@@ -81,6 +82,7 @@ export function makeFixtureIR(): ModelIR {
       parent_id: 'module:attn',
       inputs: [qk],
       outputs: [probs],
+      metadata: { onnx_index: 1 },
     }),
     testNode({
       id: 'op:c',
@@ -91,6 +93,7 @@ export function makeFixtureIR(): ModelIR {
       parent_id: 'module:block',
       inputs: [probs],
       outputs: [context],
+      metadata: { onnx_index: 2 },
     }),
     testNode({
       id: 'op:d',
@@ -100,6 +103,7 @@ export function makeFixtureIR(): ModelIR {
       category: 'linear',
       inputs: [context],
       outputs: [y],
+      metadata: { onnx_index: 3 },
     }),
     testNode({
       id: 'io:out',

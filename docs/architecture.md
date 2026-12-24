@@ -113,6 +113,35 @@ POST /api/models/{id}/parse（202） ──► 后台任务 ModelService.parse_m
   点击结果调用 `getExpansionToReveal` 展开祖先链、选中节点并 `fitView` 聚焦。
 - 工作区交互状态（选中节点、展开模块集合）在 Zustand store 中；加载新模型时重置。
 
+### 5.1 霓虹工作台界面（参考图还原）
+
+视觉结构以参考图为准：顶栏（品牌 / 模型探索 / 模型对比 / 分析报告 / 全局搜索），左侧
+模型库、模型信息和结构树，中间 3D 结构舞台与 2D 图签，右侧模块详情，底部执行流程与模型统计。
+样式集中在 [frontend/src/index.css](../frontend/src/index.css) 与
+[frontend/src/workspace.css](../frontend/src/workspace.css)，装饰使用 CSS 与内联 SVG，
+没有新增图片或运行时依赖。
+
+- **3D 结构舞台**（`StructureScene3D`）：读取 IR 的顶层 Transformer Block（否则取其他顶层模块），
+  每个 Block 以 `children.length` 个 CSS 玻璃叠层呈现，颜色由 `data-tone` 交替控制。
+  点击叠层/输入输出会写入同一个 `selectedNodeId`；切换视角、重置、全屏只作用于展示层。
+  它是 IR 驱动的结构概览，不是 V0.3 的 Three.js 场景，不会生成或假装真实张量计算。
+- **工作区导航**：`WorkspaceSidebar.tsx` 的模型库从 `GET /api/models` 读取并刷新；
+  `ModelOutline` 使用同一 IR 的 `orderedTopLevelNodes` / `orderedChildren` 排序，
+  模块子项排序把 Attention / FFN 模块放在前面，保持选中项在默认展开的 Block 中可见。
+- **模块详情**（`NodeInspector`）：概览、参数、源码、可视化四个页签；「概览」的字段来自所选
+  IR 节点真实的输入输出 shape、参数总数及属性；源码页签说明 ONNX 没有源码位置；
+  「注意力权重（示例）」是固定的示例热力图，界面有「示例」标注，不是真实 Attention 输出。
+- **执行流程**（`FlowAnimationPanel` + `useFlowPlayback`）：`buildFlowSteps` 按顶层顺序
+  生成结构步骤，把连续的同类 Transformer Block 合并为 `Transformer blocks ×N`；
+  播放/暂停、上一/下一步、速度与滑杆共享同一状态，顶部 3D 舞台下方的进度条和底部流程面板同步。
+  该序列明确标注「结构演示」，不是 V0.4/V0.5 的真实前向 Trace。
+- **模型统计**（`ModelStatsPanel`）：`parameterDistribution` 把每个权重归属到第一个 consumer 的
+  顶层 Block/算子，再按数量生成环形图。权重只按 global initializer 计一次；不能归属到顶层节点的
+  情况不伪造比例。顶部统计卡（模型/层数/计算量等）同样来自 IR 的真实字段，未计算的 FLOPs 显示 `—`。
+- **默认选择与视图**：载入模型后自动选中第一个 Attention 模块，展开其祖先 Block，
+  让细节面板、模块树高亮和 3D 舞台保持一致；默认展示 3D 结构，点击「2D 结构图」或搜索
+  会聚焦选中节点；点击「折叠全部模块」回到 6 个顶层节点的全局 2D 概览。
+
 ## 6. HTTP API 与持久化
 
 - 元数据：`data/modelview.sqlite3`（WAL，表 `models`）。

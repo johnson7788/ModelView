@@ -2,17 +2,23 @@
 
 **AI 模型结构可视化与交互分析平台 · V0.1**
 
-把一次真实的 ONNX 解析变成可查询、可拆解、可定位的 2D 结构现场：从输入张量到预测头，
-每一层都来自文件里的节点与连接，而不是手绘的示意图。
+把一次真实的 ONNX 解析变成可查询、可拆解、可定位的霓虹结构工作台：从输入张量到预测头，
+每一层都来自文件里的节点与连接，而不是手绘的示意图。界面按提供的
+「霓虹模型可视化工作台」参考图重做。
 
 ![模型工作区：Transformer 结构概览](docs/model-workspace.png)
 
 > 当前版本聚焦 [todo.md](todo.md) 的 **V0.1**：ONNX → Model IR → 可交互 2D 图。
-> PyTorch 导入、3D 空间、真实前向回放与模型对比分别属于后续版本，界面中保留为禁用的路线标记。
+> 「3D 结构」是结构驱动的霓虹空间概览；Three.js 独立 3D 布局、真实前向回放、模型对比与
+> 分析报告仍属于后续版本。界面中标注「示例」「结构演示」的模块不冒充真实计算结果。
 
 ## 已实现的能力
 
 - **模型库**：拖拽或选择 `.onnx` 文件，填写名称和版本；实时展示上传、解析、成功、失败状态。
+- **霓虹工作台**：参考图式的顶部导航、模型库 / 模型信息 / 结构树三栏、3D 结构舞台、
+  模块详情、执行流程动画与参数分布统计。
+- **3D 结构概览**：从 IR 的 Transformer Block、Attention 与 FFN 层级绘制青/紫霓虹叠层，
+  点击可查看模块，支持切换视角、重置与全屏；它不是 V0.3 的 Three.js 真实空间探索。
 - **可信的解析链路**：ONNX 在独立子进程中解析，带超时、节点数上限与统一的错误码。
 - **统一 Model IR**：节点、边、嵌套模块、张量签名、参数列表与静态属性分开建模；输入输出 ID 可追溯到 ONNX 原图。
 - **2D 结构探索**：React Flow 画布、按类别着色、缩放平移、MiniMap、自动 DAG 布局和节点拖动。
@@ -20,9 +26,15 @@
   推断 FFN，再归组为 Transformer Block；展开后看到的是实际存在的算子。
 - **节点检查器**：点击节点查看 op 类型、属性、输入输出 Shape / dtype / 形状来源、参数量与权重名。
 - **搜索定位**：搜索节点名称或算子类型，自动展开祖先模块并居中高亮。
+- **模块详情**：概览 / 参数 / 源码 / 可视化页签；注意力权重热力图与计算量明确标注
+  「示例」或「—」，不伪造未采集的数据。
+- **执行流程与模型统计**：底部流程卡片与时间轴按 IR 结构推导（标注「结构演示」），
+  参数分布按顶层使用者的权重归属计算。
 - **可回退的管理操作**：删除前确认，删除模型目录与结构缓存；解析失败可重试。
 
 ![节点检查器：搜索 Softmax，自动展开所在模块并查看真实维度](docs/softmax-inspector.png)
+
+![2D 结构图：触发搜索后聚焦 Attention 内部 Softmax](docs/model-workspace-2d.png)
 
 ## 快速开始
 
@@ -59,10 +71,14 @@ pnpm exec vite --host 127.0.0.1 --port 5174 --strictPort
 在模型库页面选择或拖入 [transformer_demo.onnx](examples/transformer/transformer_demo.onnx)，
 名称可填 `Transformer Demo`，然后点击「上传并开始解析」。解析完成后点击「打开结构」：
 
-1. 初始画面显示输入、`Token embedding`、2 个 `Transformer block`、`Prediction head` 与输出。
-2. 点击 Block 右上角箭头（或左侧模块树的展开箭头）展开 Block。
-3. 在左侧搜索 `Softmax`，结果会自动展开 Block 和 Attention，并聚焦、选中目标节点。
-4. 右侧检查器显示 `input` / `output`、`float32 [batch, 8, 8]`、`axis = -1` 等真实信息。
+1. 默认进入霓虹 **3D 结构**：输入、2 个 Transformer block 的叠层、输出，右侧自动选中
+   Attention 并展示模块详情，底部是「结构演示」流程与参数分布。
+2. 点击上方 **2D 结构图**：会聚焦当前选中的 Attention（可见 17 个节点）；
+   点击右上角「折叠全部模块」恢复 6 个顶层节点的全局概览。
+3. 点击左侧结构树中 Block 的展开箭头，可看到 Attention / FFN 与真实算子；
+   在结构树搜索 `Softmax`，会自动展开祖先模块、切到 2D 并居中高亮目标节点。
+4. 右侧详情中切换「可视化」查看 `float32 [batch, 8, 8]`，切换「参数」查看 `axis = -1`、
+   权重名与算子属性。热力图标注为示例，不是实际前向权重。
 5. 双击 Attention 模块或点击节点右上角箭头可继续拆解；在左侧模块树中可折叠。
 
 示例模型由 [generate_demo.py](examples/transformer/generate_demo.py) 生成：两层 pre-norm
@@ -85,9 +101,10 @@ Transformer，包含 36 个 ONNX 算子、45 条边、6 个推断模块（其中
 │   ├── service.py             # 上传存储、解析状态机、清理
 │   └── main.py                # FastAPI 应用工厂
 ├── frontend/
-│   ├── src/components/        # 模型库、画布、节点检查器、模块树
+│   ├── src/components/        # 模型库、画布、详情、模块树、3D 舞台、流程、统计
 │   ├── src/pages/             # 模型库 / 模型工作区
 │   ├── src/lib/graph.ts       # 可见节点、边重映射、搜索的纯函数
+│   ├── src/lib/modelInsight.ts # 结构流程、参数分布、排序的结构推导
 │   ├── src/visualization/     # 布局
 │   ├── src/stores/            # Zustand 工作区状态
 │   └── src/types/model.ts     # Model IR 的 TypeScript 映射
@@ -157,7 +174,10 @@ node tests/e2e/smoke.cjs
   公网部署应放入容器/无网络、只读文件系统的操作系统沙箱。
 - 子图识别是结构推断，会明确标记 `inferred`，不声称能还原训练时的 Python 源码语义。
   `trainable` 在 ONNX 中无法可靠判断，检查器如实显示不可用。
-- 真实前向 Trace、Attention 热力图、3D 布局、模型对比与导出尚未实现，见 [todo.md](todo.md) 的 V0.2+ 任务。
+- 真实前向 Trace、真实 Attention 权重热力图、Three.js 3D 空间布局、模型对比与导出尚未实现，见
+  [todo.md](todo.md) 的 V0.2+ 任务。界面中的「注意力权重（示例）」是固定的示例数据，
+  「执行流程动画」是标注了「结构演示」的结构序列，二者都不是真实推理结果。
+- 视觉装饰全部由 CSS 与内联 SVG 绘制，未引入额外图片素材或图像生成产物；参考图只用于版式还原。
 
 ## 第三方与许可证提示
 

@@ -81,9 +81,9 @@ export function layoutFlowGraph(
       type: MarkerType.ArrowClosed,
       width: 13,
       height: 13,
-      color: '#5a7064',
+      color: '#4d93e8',
     },
-    style: { stroke: '#42564b', strokeWidth: 1.2 },
+    style: { stroke: '#31577d', strokeWidth: 1.25 },
   }));
 
   return { nodes, edges };

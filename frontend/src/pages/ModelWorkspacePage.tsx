@@ -1,14 +1,31 @@
 import { ReactFlowProvider, useReactFlow } from '@xyflow/react';
-import { ArrowLeft, CircleAlert, LoaderCircle, RefreshCw, TriangleAlert } from 'lucide-react';
+import {
+  ArrowLeft,
+  Box,
+  ChartNoAxesColumnIncreasing,
+  CircleAlert,
+  GitCompareArrows,
+  LoaderCircle,
+  Play,
+  RefreshCw,
+  TriangleAlert,
+  Workflow,
+} from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 
+import { FlowAnimationPanel } from '../components/FlowAnimationPanel';
 import { GraphCanvas } from '../components/GraphCanvas';
 import { ModelOutline } from '../components/ModelOutline';
+import { ModelStatsPanel } from '../components/ModelStatsPanel';
 import { NodeInspector } from '../components/NodeInspector';
+import { StructureScene3D } from '../components/StructureScene3D';
+import { ModelInfoPanel, ModelLibraryPanel } from '../components/WorkspaceSidebar';
 import { getModel, getModelIR, parseModel, toErrorMessage } from '../lib/api';
-import { formatBytes, formatCompactNumber, shortHash } from '../lib/format';
-import { getExpansionToReveal, indexNodes } from '../lib/graph';
+import { formatBytes, shortHash } from '../lib/format';
+import { getAncestorIds, getExpansionToReveal, indexNodes } from '../lib/graph';
+import { defaultSelectionId } from '../lib/modelInsight';
+import { useFlowPlayback } from '../lib/useFlowPlayback';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import type { ModelIR, ModelRecord } from '../types/model';
 import type { ModelFlowEdge, ModelFlowNode } from '../visualization/layouts/dagreLayout';
@@ -23,15 +40,15 @@ function WorkspaceMessage({
   action?: ReactNode;
 }) {
   return (
-    <main className="workspace-message-shell">
-      <div className="workspace-message">
-        <span className="eyebrow eyebrow--tight">
-          <span className="eyebrow__index">✕</span>
-          WORKSPACE / UNAVAILABLE
+    <main className="nv-status-shell">
+      <div className="nv-status-card">
+        <span className="nv-kicker">
+          <i />
+          MODEL VIEW / WORKSPACE
         </span>
         <h1>{title}</h1>
-        <div className="workspace-message__copy">{children}</div>
-        {action && <div className="workspace-message__actions">{action}</div>}
+        <div className="nv-status-card__copy">{children}</div>
+        {action && <div className="nv-status-card__actions">{action}</div>}
       </div>
     </main>
   );
@@ -49,14 +66,12 @@ function PendingWorkspace({
   const isFailed = record.parse_status === 'failed';
   const isParsing = record.parse_status === 'parsing';
   return (
-    <main className="pending-shell">
-      <div className="pending-card">
-        <div className="eyebrow">
-          <span className="eyebrow__index">02</span>
-          MODEL WORKSPACE / {record.version}
-          <span className="eyebrow__rule" />
-          {record.format.toUpperCase()}
-        </div>
+    <main className="nv-status-shell">
+      <div className="nv-status-card">
+        <span className="nv-kicker">
+          <i />
+          MODEL WORKSPACE / {record.format.toUpperCase()}
+        </span>
         <h1>
           {isFailed
             ? '这次解析没有完成。'
@@ -64,22 +79,24 @@ function PendingWorkspace({
               ? '正在搭建结构现场。'
               : '模型已到达，等待拆解。'}
         </h1>
-        <p className="pending-card__name">{record.name}</p>
-        <div className="pending-status">
+        <p className="nv-status-card__name">
+          {record.name} <span>{record.version}</span>
+        </p>
+        <div className={`nv-status-panel ${isFailed ? 'is-failed' : ''}`}>
           {isFailed ? (
-            <CircleAlert size={18} />
+            <CircleAlert size={19} />
           ) : isParsing ? (
-            <LoaderCircle size={18} className="spin" />
+            <LoaderCircle size={19} className="spin" />
           ) : (
-            <span className="status-dot status-dot--lime" />
+            <Box size={19} />
           )}
           <div>
             <strong>
               {isFailed
                 ? (record.parse_error?.code ?? 'PARSE_FAILED')
                 : isParsing
-                  ? 'PARSING'
-                  : 'UPLOADED'}
+                  ? 'PARSING · 正在写入 Model IR'
+                  : 'UPLOADED · 等待开始解析'}
             </strong>
             <span>
               {isFailed
@@ -90,12 +107,12 @@ function PendingWorkspace({
             </span>
           </div>
         </div>
-        {isParsing && <div className="pending-progress" aria-label="解析进度指示" />}
-        <div className="pending-card__actions">
+        {isParsing && <div className="nv-status-progress" aria-label="解析进度指示" />}
+        <div className="nv-status-card__actions">
           {isFailed || record.parse_status === 'uploaded' ? (
             <button
               type="button"
-              className="button button--primary"
+              className="nv-button nv-button--primary"
               onClick={onParse}
               disabled={busy}
             >
@@ -103,11 +120,11 @@ function PendingWorkspace({
               {isFailed ? '重新解析' : '开始解析'}
             </button>
           ) : null}
-          <Link to="/library" className="button button--ghost">
+          <Link to="/library" className="nv-button nv-button--ghost">
             <ArrowLeft size={15} /> 返回模型库
           </Link>
         </div>
-        <p className="pending-card__meta">
+        <p className="nv-status-card__meta">
           {record.original_filename} · {formatBytes(record.file_size)} · #{shortHash(record.sha256)}
         </p>
       </div>
@@ -115,24 +132,46 @@ function PendingWorkspace({
   );
 }
 
+type ViewMode = '3d' | '2d';
+
 interface WorkspaceExplorerProps {
   record: ModelRecord;
   ir: ModelIR;
 }
 
-function WorkspaceExplorer({ record, ir }: WorkspaceExplorerProps) {
+function WorkspaceExplorer({ ir }: WorkspaceExplorerProps) {
   const selectedNodeId = useWorkspaceStore((state) => state.selectedNodeId);
   const expandedModules = useWorkspaceStore((state) => state.expandedModules);
   const selectNode = useWorkspaceStore((state) => state.selectNode);
   const toggleModule = useWorkspaceStore((state) => state.toggleModule);
   const setExpandedModules = useWorkspaceStore((state) => state.setExpandedModules);
+  const [searchParams] = useSearchParams();
+  const searchQuery = searchParams.get('q') ?? '';
   const { fitView } = useReactFlow<ModelFlowNode, ModelFlowEdge>();
+  const [viewMode, setViewMode] = useState<ViewMode>(() =>
+    ir.nodes.some((node) => node.kind === 'module') ? '3d' : '2d',
+  );
   const [focusRequest, setFocusRequest] = useState<{ nodeId: string; nonce: number } | null>(null);
+  const playback = useFlowPlayback(ir);
 
   const selectedNode = useMemo(
     () => ir.nodes.find((node) => node.id === selectedNodeId) ?? null,
     [ir, selectedNodeId],
   );
+
+  // Seed the reference-style page with a meaningful module and its location.
+  useEffect(() => {
+    const state = useWorkspaceStore.getState();
+    if (state.selectedNodeId) return;
+    const defaultId = defaultSelectionId(ir);
+    if (!defaultId) return;
+    const byId = indexNodes(ir);
+    const defaultNode = byId.get(defaultId);
+    if (!defaultNode) return;
+    const ancestors = getAncestorIds(defaultNode, byId);
+    state.setExpandedModules(Object.fromEntries(ancestors.map((id) => [id, true])));
+    state.selectNode(defaultId);
+  }, [ir]);
 
   const focusNode = useCallback(
     (nodeId: string) => {
@@ -141,6 +180,7 @@ function WorkspaceExplorer({ record, ir }: WorkspaceExplorerProps) {
       const next = getExpansionToReveal(nodeId, byId, current);
       setExpandedModules(next);
       selectNode(nodeId);
+      setViewMode('2d');
       setFocusRequest({ nodeId, nonce: Date.now() });
     },
     [ir, selectNode, setExpandedModules],
@@ -155,79 +195,132 @@ function WorkspaceExplorer({ record, ir }: WorkspaceExplorerProps) {
         maxZoom: 1.12,
         duration: 360,
       });
-    }, 90);
+    }, 130);
     return () => window.clearTimeout(timer);
   }, [focusRequest, fitView]);
 
+  function show2D() {
+    if (selectedNodeId) focusNode(selectedNodeId);
+    else setViewMode('2d');
+  }
+
   return (
-    <div className="workspace-page">
-      <div className="workspace-topbar">
-        <div className="workspace-identity">
-          <Link to="/library" className="back-link" aria-label="返回模型库">
-            <ArrowLeft size={15} />
-          </Link>
-          <span className="topbar-sep" />
-          <div className="workspace-title">
-            <div className="workspace-title__line">
-              <h1 title={record.name}>{record.name}</h1>
-              <span className="version-chip">{record.version}</span>
-              <span className="status-pill status-pill--parsed">
-                <span className="status-pill__dot" />
-                PARSED
-              </span>
+    <main className="nv-studio-page">
+      <div className="nv-studio-layout">
+        <aside className="nv-sidebar">
+          <ModelLibraryPanel currentModelId={ir.model_id} />
+          <ModelInfoPanel ir={ir} onShowDetails={show2D} />
+          <section className="nv-panel tree-panel" aria-label="结构分析">
+            <div className="nv-tabs nv-tabs--sidebar" role="tablist" aria-label="结构分析视图">
+              <button type="button" role="tab" aria-selected="true" className="is-active">
+                <ChartNoAxesColumnIncreasing size={14} />
+                结构分析
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected="false"
+                disabled
+                title="Tensor 分析将在后续版本开放"
+              >
+                <Box size={14} />
+                Tensor 分析
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected="false"
+                disabled
+                title="对比分析将在 V0.7 开放"
+              >
+                <GitCompareArrows size={14} />
+                对比分析
+              </button>
             </div>
-            <div className="workspace-subline">
-              MODEL IR / {formatCompactNumber(ir.summary.total_parameters)} PARAMS /{' '}
-              {ir.summary.node_count} NODES / {ir.summary.module_count} MODULES
+            <ModelOutline
+              key={`outline-${searchQuery}`}
+              ir={ir}
+              initialQuery={searchQuery}
+              selectedNodeId={selectedNodeId}
+              expanded={expandedModules}
+              onFocusNode={focusNode}
+              onToggleModule={toggleModule}
+            />
+          </section>
+        </aside>
+
+        <section className="nv-workarea">
+          <div className="nv-top-row">
+            <div className="nv-center-column">
+              <div className="nv-view-tabs" role="tablist" aria-label="可视化模式">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={viewMode === '2d'}
+                  className={viewMode === '2d' ? 'is-active' : ''}
+                  onClick={show2D}
+                >
+                  <Workflow size={15} />
+                  2D 结构图
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={viewMode === '3d'}
+                  className={viewMode === '3d' ? 'is-active' : ''}
+                  onClick={() => setViewMode('3d')}
+                >
+                  <Box size={15} />
+                  3D 结构
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                  disabled
+                  title="动态演示将在 V0.5 提供"
+                >
+                  <Play size={14} />
+                  动态演示
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected="false"
+                  disabled
+                  title="计算分析将在 V0.6 提供"
+                >
+                  <ChartNoAxesColumnIncreasing size={15} />
+                  计算分析
+                </button>
+              </div>
+
+              <div className="nv-panel structure-card">
+                {viewMode === '3d' ? (
+                  <StructureScene3D ir={ir} playback={playback} />
+                ) : (
+                  <div className="structure-card__graph">
+                    <GraphCanvas ir={ir} />
+                  </div>
+                )}
+              </div>
             </div>
+
+            <NodeInspector
+              ir={ir}
+              node={selectedNode}
+              onSelect={focusNode}
+              onClose={() => selectNode(null)}
+            />
           </div>
-        </div>
 
-        <div className="mode-tabs" role="tablist" aria-label="可视化模式">
-          <button type="button" role="tab" aria-selected="true" className="mode-tab is-active">
-            2D 结构
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected="false"
-            className="mode-tab"
-            disabled
-            title="3D 空间将在 V0.3 提供"
-          >
-            3D 空间 <span>V0.3</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected="false"
-            className="mode-tab"
-            disabled
-            title="真实前向回放将在 V0.5 提供"
-          >
-            计算回放 <span>V0.5</span>
-          </button>
-        </div>
+          <div className="nv-bottom-row">
+            <FlowAnimationPanel playback={playback} onSelectNode={selectNode} />
+            <ModelStatsPanel ir={ir} />
+          </div>
+        </section>
       </div>
-
-      <div className="workspace-grid">
-        <ModelOutline
-          ir={ir}
-          selectedNodeId={selectedNodeId}
-          expanded={expandedModules}
-          onFocusNode={focusNode}
-          onToggleModule={toggleModule}
-        />
-        <GraphCanvas ir={ir} />
-        <NodeInspector
-          ir={ir}
-          node={selectedNode}
-          expanded={expandedModules}
-          onSelect={focusNode}
-          onClose={() => selectNode(null)}
-        />
-      </div>
-    </div>
+    </main>
   );
 }
 
@@ -291,7 +384,7 @@ function WorkspaceLoader({ modelId }: { modelId: string }) {
 
   if (loading && !record) {
     return (
-      <main className="workspace-loading">
+      <main className="nv-loader-page">
         <LoaderCircle size={24} className="spin" />
         <span>正在读取模型结构…</span>
         <small>MODELVIEW STUDIO / LOCAL WORKSPACE</small>
@@ -307,12 +400,12 @@ function WorkspaceLoader({ modelId }: { modelId: string }) {
           <>
             <button
               type="button"
-              className="button button--primary"
+              className="nv-button nv-button--primary"
               onClick={() => void load(true)}
             >
               <RefreshCw size={15} /> 重试
             </button>
-            <Link to="/library" className="button button--ghost">
+            <Link to="/library" className="nv-button nv-button--ghost">
               <ArrowLeft size={15} /> 返回模型库
             </Link>
           </>
@@ -327,7 +420,7 @@ function WorkspaceLoader({ modelId }: { modelId: string }) {
     return (
       <WorkspaceMessage title="找不到这个模型。">
         <p>它可能已被删除，或链接中的模型 ID 不正确。</p>
-        <Link to="/library" className="button button--primary">
+        <Link to="/library" className="nv-button nv-button--primary">
           <ArrowLeft size={15} /> 返回模型库
         </Link>
       </WorkspaceMessage>
@@ -342,12 +435,12 @@ function WorkspaceLoader({ modelId }: { modelId: string }) {
           <>
             <button
               type="button"
-              className="button button--primary"
+              className="nv-button nv-button--primary"
               onClick={() => void load(true)}
             >
               <RefreshCw size={15} /> 重试
             </button>
-            <Link to="/library" className="button button--ghost">
+            <Link to="/library" className="nv-button nv-button--ghost">
               <ArrowLeft size={15} /> 返回模型库
             </Link>
           </>
@@ -360,7 +453,7 @@ function WorkspaceLoader({ modelId }: { modelId: string }) {
 
   if (record.parse_status === 'parsed' && !ir) {
     return (
-      <main className="workspace-loading">
+      <main className="nv-loader-page">
         <LoaderCircle size={24} className="spin" />
         <span>正在读取模型结构…</span>
         <small>MODELVIEW STUDIO / LOCAL WORKSPACE</small>
@@ -372,7 +465,7 @@ function WorkspaceLoader({ modelId }: { modelId: string }) {
     return (
       <>
         {error && (
-          <div className="workspace-error-strip" role="alert">
+          <div className="nv-error-strip" role="alert">
             <TriangleAlert size={15} /> {error}
           </div>
         )}
@@ -394,7 +487,7 @@ export function ModelWorkspacePage() {
     return (
       <WorkspaceMessage title="没有指定模型。">
         <p>请从模型库选择一个已解析的模型。</p>
-        <Link to="/library" className="button button--primary">
+        <Link to="/library" className="nv-button nv-button--primary">
           返回模型库
         </Link>
       </WorkspaceMessage>

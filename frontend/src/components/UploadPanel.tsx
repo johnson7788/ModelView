@@ -87,17 +87,20 @@ export function UploadPanel({ state, onUpload }: UploadPanelProps) {
   }
 
   return (
-    <section className="upload-panel" aria-labelledby="upload-title">
+    <section className="nv-panel upload-panel" aria-labelledby="upload-title">
       <div className="upload-panel__heading">
         <div>
-          <div className="eyebrow eyebrow--tight">
-            <span className="eyebrow__index">01</span>
-            IMPORT / 导入结构
-          </div>
-          <h2 id="upload-title">把模型放上解剖台。</h2>
+          <span className="nv-kicker">
+            <i />
+            IMPORT · ONNX
+          </span>
+          <h2 id="upload-title">导入模型</h2>
         </div>
         <span className="upload-panel__format">.ONNX</span>
       </div>
+      <p className="upload-panel__lead">
+        选择或拖入 ONNX 文件，自动解析计算图、模块层级与张量签名。
+      </p>
 
       <div
         className={`drop-zone ${dragging ? 'is-dragging' : ''} ${file ? 'has-file' : ''}`}
@@ -141,7 +144,7 @@ export function UploadPanel({ state, onUpload }: UploadPanelProps) {
             </span>
             <button
               type="button"
-              className="icon-button"
+              className="nv-icon-button nv-icon-button--quiet"
               onClick={(event) => {
                 event.stopPropagation();
                 clearSelection();
@@ -198,7 +201,7 @@ export function UploadPanel({ state, onUpload }: UploadPanelProps) {
 
       <button
         type="button"
-        className="button button--primary upload-submit"
+        className="nv-button nv-button--primary upload-submit"
         onClick={() => void handleSubmit()}
         disabled={!file || busy}
       >
@@ -238,7 +241,7 @@ export function UploadPanel({ state, onUpload }: UploadPanelProps) {
                 `正在传输 ${state.filename ?? '模型文件'} 到本地服务。`}
               {state.phase === 'parsing' &&
                 `正在把 ${state.filename ?? '文件'} 转换为统一 Model IR。`}
-              {state.phase === 'success' && '已生成可交互的 2D 结构。'}
+              {state.phase === 'success' && '已生成可交互的结构视图。'}
               {state.phase === 'error' && (state.message ?? '请检查文件后重试。')}
             </span>
             {state.phase === 'success' && state.modelId && (
@@ -251,7 +254,7 @@ export function UploadPanel({ state, onUpload }: UploadPanelProps) {
       )}
 
       <p className="upload-panel__note">
-        <span className="status-dot" />
+        <span className="nv-inline-dot" />
         文件在独立子进程中解析；不会执行上传的 Python 代码。
       </p>
     </section>

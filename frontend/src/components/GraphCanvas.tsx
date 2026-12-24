@@ -121,20 +121,20 @@ export function GraphCanvas({ ir }: GraphCanvasProps) {
         panOnScroll
         zoomOnDoubleClick={false}
       >
-        <Background variant={BackgroundVariant.Dots} gap={24} size={1.15} color="#2d3b34" />
+        <Background variant={BackgroundVariant.Dots} gap={24} size={1.15} color="#1e3a5e" />
         <Controls position="bottom-left" showInteractive={false} />
         <MiniMap
           position="bottom-right"
           pannable
           zoomable
-          maskColor="rgba(4, 8, 6, 0.72)"
+          maskColor="rgba(4, 12, 27, 0.78)"
           nodeColor={(node) => {
             const data = node.data as { node?: { category?: string } } | undefined;
             return categoryMeta(data?.node?.category ?? 'other').color;
           }}
           nodeStrokeColor="transparent"
-          nodeBorderRadius={3}
-          bgColor="#0d1310"
+          nodeBorderRadius={4}
+          bgColor="#0a1628"
         />
       </ReactFlow>
 
@@ -142,34 +142,36 @@ export function GraphCanvas({ ir }: GraphCanvasProps) {
         <div className="graph-title">
           <span className="graph-title__live" />
           <span className="graph-title__main">2D STRUCTURE</span>
-          <span className="graph-title__divider">/</span>
-          <span className="graph-title__sub">MODEL IR · SCHEMA 0.1</span>
+          <span className="graph-title__divider">·</span>
+          <span className="graph-title__sub">MODEL IR</span>
         </div>
         <div className="graph-tools">
           <button
             type="button"
             className="graph-tool"
             onClick={handleExpandAll}
-            title="展开全部推断模块"
+            aria-label="展开全部模块"
+            title="展开全部模块"
           >
-            <Expand size={14} /> 展开模块
+            <Expand size={15} />
           </button>
           <button
             type="button"
             className="graph-tool"
             onClick={handleCollapseAll}
+            aria-label="折叠全部模块"
             title="折叠全部模块"
           >
-            <Shrink size={14} /> 折叠
+            <Shrink size={15} />
           </button>
-          <span className="graph-tool__rule" />
           <button
             type="button"
             className="graph-tool"
             onClick={focusAll}
-            title="让完整结构适应画布"
+            aria-label="适应画布"
+            title="适应画布"
           >
-            <Maximize2 size={14} /> 适应画布
+            <Maximize2 size={15} />
           </button>
         </div>
       </div>
@@ -182,15 +184,9 @@ export function GraphCanvas({ ir }: GraphCanvasProps) {
           </span>
         ))}
         <span className="graph-legend__hint">
-          <Layers size={12} /> 双击模块进入 · 滚轮缩放
+          <Layers size={12} /> 双击模块展开
         </span>
       </div>
-
-      <span className="graph-corner graph-corner--tl" aria-hidden="true" />
-      <span className="graph-corner graph-corner--br" aria-hidden="true" />
-      <span className="graph-coordinate" aria-hidden="true">
-        X01 / Y01 / Z—
-      </span>
     </div>
   );
 }

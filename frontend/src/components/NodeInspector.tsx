@@ -1,5 +1,5 @@
-import { FlipHorizontal2, Info, X } from 'lucide-react';
-import { useMemo } from 'react';
+import { ArrowRight, Box, ChevronRight, Info, X } from 'lucide-react';
+import { useMemo, useState, type CSSProperties } from 'react';
 
 import { categoryMeta } from '../lib/category';
 import { formatCompactNumber, formatInteger, formatShape, formatTensor } from '../lib/format';
@@ -9,10 +9,27 @@ import type { ModelIR, ModelNode, ParameterInfo, TensorSpec } from '../types/mod
 interface NodeInspectorProps {
   ir: ModelIR;
   node: ModelNode | null;
-  expanded: Record<string, boolean>;
   onSelect: (nodeId: string) => void;
   onClose: () => void;
 }
+
+type DetailTab = 'overview' | 'params' | 'source' | 'viz';
+
+const TABS: Array<{ id: DetailTab; label: string }> = [
+  { id: 'overview', label: '概览' },
+  { id: 'params', label: '参数' },
+  { id: 'source', label: '源码' },
+  { id: 'viz', label: '可视化' },
+];
+
+const HEATMAP: number[][] = [
+  [0.08, 0.15, 0.36, 0.13, 0.19, 0.24],
+  [0.06, 0.16, 0.11, 0.17, 0.72, 0.17],
+  [0.19, 0.12, 0.21, 0.63, 0.15, 0.29],
+  [0.09, 0.17, 0.1, 0.21, 0.25, 0.15],
+  [0.11, 0.29, 0.14, 0.12, 0.18, 0.1],
+  [0.2, 0.15, 0.74, 0.18, 0.26, 0.12],
+];
 
 function displayAttribute(value: unknown): string {
   if (Array.isArray(value)) return value.map((item) => displayAttribute(item)).join(', ');
@@ -23,30 +40,85 @@ function displayAttribute(value: unknown): string {
   return JSON.stringify(value);
 }
 
-function TensorRows({ tensors, emptyLabel }: { tensors: TensorSpec[]; emptyLabel: string }) {
-  if (tensors.length === 0) {
-    return <p className="inspector-empty-line">{emptyLabel}</p>;
-  }
+function ModuleGlyph() {
   return (
-    <div className="tensor-list">
+    <svg viewBox="0 0 64 64" className="detail-module-glyph" aria-hidden="true">
+      <defs>
+        <linearGradient id="detail-cube" x1="15" y1="15" x2="52" y2="50">
+          <stop stopColor="#7fe8ff" />
+          <stop offset="0.5" stopColor="#368eff" />
+          <stop offset="1" stopColor="#2252c7" />
+        </linearGradient>
+      </defs>
+      <path
+        d="M32 6 55 19v26L32 58 9 45V19L32 6Z"
+        fill="rgba(40,125,255,.15)"
+        stroke="url(#detail-cube)"
+        strokeWidth="2"
+      />
+      <path
+        d="M32 7v25m0 0 23 13M32 32 9 19m23 26v13"
+        stroke="#62cbff"
+        strokeWidth="1.6"
+        strokeOpacity="0.85"
+      />
+      <path
+        d="M22 23.5 32 18l10 5.5v13L32 42l-10-5.5v-13Z"
+        fill="rgba(64,163,255,.25)"
+        stroke="#7ad8ff"
+        strokeWidth="1.4"
+      />
+      <path
+        d="M22 23.5 32 29l10-5.5M32 29v13"
+        stroke="#8de5ff"
+        strokeWidth="1.2"
+        strokeOpacity="0.75"
+      />
+    </svg>
+  );
+}
+
+function HeatmapPreview() {
+  return (
+    <div className="detail-heatmap-row">
+      <div className="detail-heatmap" role="img" aria-label="注意力权重示例热力图，非真实权重">
+        {HEATMAP.map((row, rowIndex) =>
+          row.map((value, columnIndex) => (
+            <span
+              key={`${rowIndex}-${columnIndex}`}
+              style={
+                {
+                  backgroundColor: `rgba(52, 154, 255, ${(0.13 + value * 0.8).toFixed(3)})`,
+                } as CSSProperties
+              }
+            />
+          )),
+        )}
+      </div>
+      <div className="detail-heatmap-scale" aria-hidden="true">
+        <span>1.0</span>
+        <i />
+        <span>0.5</span>
+        <span>0.0</span>
+      </div>
+    </div>
+  );
+}
+
+function TensorRows({ tensors, emptyLabel }: { tensors: TensorSpec[]; emptyLabel: string }) {
+  if (tensors.length === 0) return <p className="detail-empty-line">{emptyLabel}</p>;
+  return (
+    <div className="detail-tensor-list">
       {tensors.map((tensor, index) => (
-        <div className="tensor-row" key={`${tensor.name}-${index}`}>
-          <div className="tensor-row__head">
-            <span className="tensor-row__index">{String(index + 1).padStart(2, '0')}</span>
-            <span className="tensor-row__name" title={tensor.name}>
-              {tensor.name}
-            </span>
+        <div className="detail-tensor-row" key={`${tensor.name}-${index}`}>
+          <div className="detail-tensor-row__head">
+            <span>{String(index + 1).padStart(2, '0')}</span>
+            <strong title={tensor.name}>{tensor.name}</strong>
           </div>
-          <div className="tensor-row__values">
+          <div className="detail-tensor-row__values">
             <code>{tensor.dtype}</code>
-            <code className="tensor-row__shape">{formatShape(tensor.shape)}</code>
-            <span className={`tensor-source tensor-source--${tensor.shape_source}`}>
-              {tensor.shape_source === 'inferred'
-                ? 'INFERRED'
-                : tensor.shape_source === 'declared'
-                  ? 'DECLARED'
-                  : 'UNKNOWN'}
-            </span>
+            <code className="detail-tensor-row__shape">{formatShape(tensor.shape)}</code>
+            <small>{tensor.shape_source.toUpperCase()}</small>
           </div>
         </div>
       ))}
@@ -61,113 +133,27 @@ function WeightRows({
   names: string[];
   parameters: Map<string, ParameterInfo>;
 }) {
-  if (names.length === 0) return null;
+  if (names.length === 0) {
+    return <p className="detail-empty-line">这个节点不直接持有权重。</p>;
+  }
   return (
-    <section className="inspector-section">
-      <h4 className="inspector-label">WEIGHTS / 权重</h4>
-      <div className="weight-list">
-        {names.map((name) => {
-          const info = parameters.get(name);
-          return (
-            <div className="weight-row" key={name}>
-              <span title={name}>{name}</span>
-              <code>{info ? formatShape(info.shape) : '?'}</code>
-              {info && <small>{formatCompactNumber(info.count)}</small>}
-            </div>
-          );
-        })}
-      </div>
-    </section>
+    <div className="detail-weight-list">
+      {names.map((name) => {
+        const info = parameters.get(name);
+        return (
+          <div className="detail-weight-row" key={name}>
+            <span title={name}>{name}</span>
+            <code>{info ? formatShape(info.shape) : '?'}</code>
+            {info && <small>{formatCompactNumber(info.count)}</small>}
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
-function NoSelection({ ir, onSelect }: { ir: ModelIR; onSelect: (id: string) => void }) {
-  const warnings = ir.metadata.warnings ?? [];
-  const modules = ir.nodes.filter((node) => node.kind === 'module');
-  return (
-    <>
-      <div className="inspector-empty">
-        <span className="inspector-empty__mark" aria-hidden="true">
-          ◌
-        </span>
-        <span className="eyebrow eyebrow--tight">NODE INSPECTOR</span>
-        <h2>选择一个节点。</h2>
-        <p>点击画布上的任意节点，查看它的张量签名、参数、算子属性与连接语义。</p>
-      </div>
-
-      <section className="inspector-section">
-        <h4 className="inspector-label">MODEL SUMMARY</h4>
-        <div className="inspector-metrics">
-          <div>
-            <span>算子</span>
-            <strong>{formatInteger(ir.summary.node_count)}</strong>
-          </div>
-          <div>
-            <span>模块</span>
-            <strong>{formatInteger(ir.summary.module_count)}</strong>
-          </div>
-          <div>
-            <span>总参数</span>
-            <strong title={formatInteger(ir.summary.total_parameters)}>
-              {formatCompactNumber(ir.summary.total_parameters)}
-            </strong>
-          </div>
-          <div>
-            <span>边</span>
-            <strong>{formatInteger(ir.summary.edge_count)}</strong>
-          </div>
-        </div>
-      </section>
-
-      {modules.length > 0 && (
-        <section className="inspector-section">
-          <h4 className="inspector-label">INFERRED MODULES / 推断模块</h4>
-          <div className="inspector-module-list">
-            {modules.map((module) => (
-              <button
-                type="button"
-                key={module.id}
-                className="inspector-module-chip"
-                onClick={() => onSelect(module.id)}
-              >
-                <i style={{ backgroundColor: categoryMeta(module.category).color }} />
-                {module.name}
-                <span>{module.children.length}</span>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
-
-      <section className="inspector-section">
-        <h4 className="inspector-label">HOW TO READ / 阅读方式</h4>
-        <ol className="inspector-guide">
-          <li>单击节点，在右侧查看输入输出、维度与参数。</li>
-          <li>双击模块或点击节点上的箭头展开内部算子。</li>
-          <li>在左侧搜索名称，会自动展开所属模块并聚焦。</li>
-        </ol>
-      </section>
-
-      {warnings.length > 0 && (
-        <section className="inspector-section">
-          <h4 className="inspector-label">
-            <Info size={12} /> PARSER NOTES / {warnings.length}
-          </h4>
-          <ul className="inspector-warnings">
-            {warnings.slice(0, 3).map((warning, index) => (
-              <li key={`${warning.code}-${index}`}>
-                <code>{warning.code}</code>
-                <span>{warning.message}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-    </>
-  );
-}
-
-export function NodeInspector({ ir, node, expanded, onSelect, onClose }: NodeInspectorProps) {
+export function NodeInspector({ ir, node, onSelect, onClose }: NodeInspectorProps) {
+  const [tab, setTab] = useState<DetailTab>('overview');
   const byId = useMemo(() => indexNodes(ir), [ir]);
   const parameters = useMemo(
     () => new Map(ir.parameters.map((parameter) => [parameter.name, parameter])),
@@ -176,9 +162,16 @@ export function NodeInspector({ ir, node, expanded, onSelect, onClose }: NodeIns
 
   if (!node) {
     return (
-      <aside className="inspector" aria-label="节点检查器">
-        <div className="inspector__scroll">
-          <NoSelection ir={ir} onSelect={onSelect} />
+      <aside className="nv-panel detail-panel" aria-label="模块详情">
+        <header className="detail-panel__head">
+          <h2>模块详情</h2>
+        </header>
+        <div className="detail-empty">
+          <span className="detail-empty__icon" aria-hidden="true">
+            <Box size={28} />
+          </span>
+          <h3>选择一个模块。</h3>
+          <p>从左侧结构树或 2D 结构图中点击节点，查看输入输出形状、参数和算子属性。</p>
         </div>
       </aside>
     );
@@ -186,145 +179,211 @@ export function NodeInspector({ ir, node, expanded, onSelect, onClose }: NodeIns
 
   const meta = categoryMeta(node.category);
   const isModule = node.kind === 'module';
-  const activationInputs = node.inputs.filter((tensor) => tensor.role !== 'parameter');
-  const parameterNames = node.parameters?.weight_names ?? [];
-  const children = node.children.map((id) => byId.get(id)).filter(Boolean) as ModelNode[];
   const parent = node.parent_id ? byId.get(node.parent_id) : undefined;
+  const activationInputs = node.inputs.filter((tensor) => tensor.role !== 'parameter');
+  const boundaryInput =
+    activationInputs[0] ??
+    (node.kind === 'io' && node.io_role === 'input' ? node.outputs[0] : undefined);
+  const boundaryOutput =
+    node.outputs[0] ??
+    (node.kind === 'io' && node.io_role === 'output' ? node.inputs[0] : undefined);
+  const parameterNames = node.parameters?.weight_names ?? [];
+  const children = node.children
+    .map((id) => byId.get(id))
+    .filter((child): child is ModelNode => Boolean(child));
   const attributes = Object.entries(node.attributes);
-  const evidence = typeof node.metadata.evidence === 'string' ? node.metadata.evidence : undefined;
-  const inputText = activationInputs.map((tensor) => tensor.name).join(', ');
+  const parameterTotal = node.parameters?.total ?? 0;
+  const evidence = typeof node.metadata.evidence === 'string' ? node.metadata.evidence : null;
 
   return (
-    <aside className="inspector" aria-label="节点检查器">
-      <div className="inspector__scroll">
-        <header className="inspector-head">
-          <div className="eyebrow eyebrow--tight">
-            <span className="eyebrow__index">
-              {isModule ? 'MOD' : node.kind === 'io' ? 'I/O' : 'OP'}
-            </span>
-            NODE INSPECTOR
-          </div>
-          <button
-            type="button"
-            className="icon-button icon-button--subtle"
-            onClick={onClose}
-            aria-label="关闭节点检查器"
-            title="取消选择"
-          >
-            <X size={16} />
-          </button>
-        </header>
+    <aside
+      className="nv-panel detail-panel"
+      aria-label="模块详情"
+      style={{ ['--detail-color' as string]: meta.color } as CSSProperties}
+    >
+      <header className="detail-panel__head">
+        <h2>模块详情</h2>
+        <button
+          type="button"
+          className="detail-panel__close"
+          onClick={onClose}
+          aria-label="关闭模块详情"
+          title="取消选择"
+        >
+          <X size={17} />
+        </button>
+      </header>
 
-        <div className="inspector-title" style={{ ['--node-color' as string]: meta.color }}>
-          <span className="inspector-title__rule" />
-          <span className="inspector-title__type">
-            {node.op_type} <span>· {meta.label}</span>
-          </span>
-          <h2 title={node.name}>{node.name}</h2>
-          <p className="inspector-id">
-            ID <code>{node.id}</code>
-          </p>
-          {parent && (
-            <button type="button" className="inspector-parent" onClick={() => onSelect(parent.id)}>
-              <FlipHorizontal2 size={12} /> {parent.name} 的内部节点
-            </button>
-          )}
+      <div className="detail-panel__scroll">
+        <div className="detail-identity">
+          <ModuleGlyph />
+          <div className="detail-identity__copy">
+            <h3 title={node.name}>{node.name}</h3>
+            <div className="detail-identity__tags">
+              {parent ? (
+                <button type="button" onClick={() => onSelect(parent.id)}>
+                  {parent.name}
+                </button>
+              ) : (
+                <span>{isModule ? '结构模块' : '算子节点'}</span>
+              )}
+              {isModule && node.metadata.inferred === true && <em>INFERRED</em>}
+            </div>
+          </div>
         </div>
 
-        {isModule && (
-          <div className="inspector-note">
-            <span className="inspector-note__tag">STRUCTURAL INFERENCE</span>
-            <p>
-              这是一个根据子图结构推断的语义模块，不是 ONNX 原生节点。
-              {evidence && <> 识别依据：{evidence}。</>}
-            </p>
-            {expanded[node.id] ? (
-              <p className="inspector-note__state">
-                当前已展开：可在左侧模块树中收起，或使用画布工具栏“折叠”。
+        <div className="detail-tabs" role="tablist" aria-label="模块详情页签">
+          {TABS.map((item) => (
+            <button
+              type="button"
+              key={item.id}
+              role="tab"
+              aria-selected={tab === item.id}
+              className={tab === item.id ? 'is-active' : ''}
+              onClick={() => setTab(item.id)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+
+        {tab === 'overview' && (
+          <div className="detail-tab-body">
+            <dl className="detail-fields">
+              <div>
+                <dt>输入形状</dt>
+                <dd title={boundaryInput?.name}>{formatShape(boundaryInput?.shape ?? null)}</dd>
+              </div>
+              <div>
+                <dt>输出形状</dt>
+                <dd title={boundaryOutput?.name}>{formatShape(boundaryOutput?.shape ?? null)}</dd>
+              </div>
+              <div>
+                <dt>参数量</dt>
+                <dd title={parameterTotal ? formatInteger(parameterTotal) : '不直接持有参数'}>
+                  {parameterTotal ? formatCompactNumber(parameterTotal) : '—'}
+                </dd>
+              </div>
+              <div>
+                <dt>计算量</dt>
+                <dd className="detail-pending" title="V0.1 尚未进行 FLOPs 估算">
+                  —
+                </dd>
+              </div>
+            </dl>
+
+            <div className="detail-divider" />
+
+            <section>
+              <div className="detail-section-title">
+                <h4>注意力权重（示例）</h4>
+                <span title="结构演示数据，不是模型实际计算结果">示例</span>
+              </div>
+              <HeatmapPreview />
+            </section>
+
+            <button type="button" className="detail-more" onClick={() => setTab('params')}>
+              <span>
+                <Box size={14} /> 查看详情
+              </span>
+              <ArrowRight size={15} />
+            </button>
+
+            {isModule && evidence && (
+              <p className="detail-evidence">
+                <Info size={13} />
+                {evidence}
               </p>
-            ) : (
-              <p className="inspector-note__state">双击节点或点击其右上角箭头，可展开内部算子。</p>
             )}
           </div>
         )}
 
-        {isModule && children.length > 0 && (
-          <section className="inspector-section">
-            <h4 className="inspector-label">CHILDREN / 内部节点</h4>
-            <div className="inspector-children">
-              {children.map((child) => (
-                <button
-                  type="button"
-                  key={child.id}
-                  className="inspector-child"
-                  onClick={() => onSelect(child.id)}
-                >
-                  <span>{child.name}</span>
-                  <small>{child.op_type}</small>
-                </button>
-              ))}
-            </div>
-          </section>
-        )}
-
-        <section className="inspector-section">
-          <h4 className="inspector-label">TENSOR SIGNATURE</h4>
-          <div className="inspector-subheading">
-            <span>INPUTS</span>
-            <span>{activationInputs.length}</span>
-          </div>
-          <TensorRows tensors={activationInputs} emptyLabel="无数据输入" />
-          <div className="inspector-subheading">
-            <span>OUTPUTS</span>
-            <span>{node.outputs.length}</span>
-          </div>
-          <TensorRows tensors={node.outputs} emptyLabel="无输出" />
-        </section>
-
-        {node.parameters && node.parameters.total > 0 && (
-          <section className="inspector-section">
-            <h4 className="inspector-label">PARAMETERS / 参数量</h4>
-            <div className="inspector-parameter-total">
-              <strong>{formatInteger(node.parameters.total)}</strong>
-              <span>
-                weights in this {isModule ? 'module' : 'operator'}
-                <small>TRAINABLE · ONNX 未声明</small>
-              </span>
-            </div>
-          </section>
-        )}
-
-        <WeightRows names={parameterNames} parameters={parameters} />
-
-        {attributes.length > 0 && (
-          <section className="inspector-section">
-            <h4 className="inspector-label">OPERATOR ATTRIBUTES</h4>
-            <dl className="attribute-list">
-              {attributes.map(([name, value]) => (
-                <div className="attribute-row" key={name}>
-                  <dt>{name}</dt>
-                  <dd>
-                    <code>{displayAttribute(value)}</code>
-                  </dd>
-                </div>
-              ))}
+        {tab === 'params' && (
+          <div className="detail-tab-body">
+            <dl className="detail-fields detail-fields--compact">
+              <div>
+                <dt>直接参数</dt>
+                <dd>{parameterTotal ? formatInteger(parameterTotal) : '—'}</dd>
+              </div>
+              <div>
+                <dt>权重张量</dt>
+                <dd>{parameterNames.length || '—'}</dd>
+              </div>
+              <div>
+                <dt>可训练参数</dt>
+                <dd>{node.parameters?.trainable === null ? 'ONNX 未声明' : '—'}</dd>
+              </div>
             </dl>
-          </section>
+
+            <section className="detail-subsection">
+              <h4>权重</h4>
+              <WeightRows names={parameterNames} parameters={parameters} />
+            </section>
+
+            {isModule && children.length > 0 && (
+              <section className="detail-subsection">
+                <h4>内部节点 · {children.length}</h4>
+                <div className="detail-children">
+                  {children.map((child) => (
+                    <button type="button" key={child.id} onClick={() => onSelect(child.id)}>
+                      <span>{child.name}</span>
+                      <small>{child.op_type}</small>
+                      <ChevronRight size={13} />
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {attributes.length > 0 && (
+              <section className="detail-subsection">
+                <h4>算子属性</h4>
+                <dl className="detail-attributes">
+                  {attributes.map(([name, value]) => (
+                    <div key={name}>
+                      <dt>{name}</dt>
+                      <dd>
+                        <code>{displayAttribute(value)}</code>
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
+            )}
+          </div>
         )}
 
-        <section className="inspector-section inspector-section--connection">
-          <h4 className="inspector-label">CONNECTION CONTEXT</h4>
-          <p className="inspector-connection">
-            {activationInputs.length === 0
-              ? '图边界节点，无上游算子。'
-              : `接收 ${activationInputs.length} 个上游张量：${inputText}。`}
-          </p>
-          {node.outputs.length > 0 && (
-            <p className="inspector-connection">
-              输出张量 <code>{formatTensor(node.outputs[0])}</code>
-            </p>
-          )}
-        </section>
+        {tab === 'source' && (
+          <div className="detail-tab-body">
+            <div className="detail-placeholder">
+              <strong>暂无源码映射</strong>
+              <p>
+                ONNX 文件没有 Python 源码位置。V0.1 保留节点 ID 与算子属性，PyTorch
+                模块路径与源码映射在 V0.2 提供。
+              </p>
+              <code>node.id = {node.id}</code>
+              <code>node.op_type = {node.op_type}</code>
+            </div>
+          </div>
+        )}
+
+        {tab === 'viz' && (
+          <div className="detail-tab-body">
+            <section className="detail-subsection">
+              <h4>输入张量 · {activationInputs.length}</h4>
+              <TensorRows tensors={activationInputs} emptyLabel="无数据输入" />
+            </section>
+            <section className="detail-subsection">
+              <h4>输出张量 · {node.outputs.length}</h4>
+              <TensorRows tensors={node.outputs} emptyLabel="无输出" />
+            </section>
+            {node.outputs[0] && (
+              <p className="detail-output-hint">
+                主输出 <code>{formatTensor(node.outputs[0])}</code>
+              </p>
+            )}
+          </div>
+        )}
       </div>
     </aside>
   );

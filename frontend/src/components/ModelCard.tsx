@@ -1,4 +1,4 @@
-import { ArrowUpRight, CircleAlert, LoaderCircle, RotateCcw, Trash2 } from 'lucide-react';
+import { ArrowUpRight, Box, CircleAlert, LoaderCircle, RotateCcw, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 
@@ -35,16 +35,16 @@ export function ModelCard({ record, index, busy, onParse, onDelete }: ModelCardP
 
   return (
     <article className={`model-card model-card--${record.parse_status}`}>
-      <header className="model-card__header">
-        <span className={`status-pill status-pill--${record.parse_status}`}>
-          <span className="status-pill__dot" />
+      <header className="model-card__top">
+        <span className={`nv-status nv-status--${record.parse_status}`}>
+          <i />
           {STATUS_COPY[record.parse_status]}
         </span>
         <span className="model-card__index">MODEL / {String(index + 1).padStart(2, '0')}</span>
       </header>
 
-      <div className="model-card__title-row">
-        <div>
+      <div className="model-card__main">
+        <div className="model-card__titles">
           <h3>{record.name}</h3>
           <div className="model-card__subline">
             <span className="version-chip">{record.version}</span>
@@ -52,11 +52,9 @@ export function ModelCard({ record, index, busy, onParse, onDelete }: ModelCardP
             <span>{formatBytes(record.file_size)}</span>
           </div>
         </div>
-        {isParsed && (
-          <span className="model-card__glyph" aria-hidden="true">
-            ↘
-          </span>
-        )}
+        <span className="model-card__orb" aria-hidden="true">
+          <Box size={22} />
+        </span>
       </div>
 
       {isParsing && (
@@ -100,14 +98,17 @@ export function ModelCard({ record, index, busy, onParse, onDelete }: ModelCardP
 
       <footer className="model-card__actions">
         {isParsed && (
-          <Link to={`/models/${record.id}`} className="button button--accent button--small">
+          <Link
+            to={`/models/${record.id}`}
+            className="nv-button nv-button--primary nv-button--small"
+          >
             打开结构 <ArrowUpRight size={15} />
           </Link>
         )}
         {(isFailed || record.parse_status === 'uploaded') && (
           <button
             type="button"
-            className="button button--accent button--small"
+            className="nv-button nv-button--primary nv-button--small"
             onClick={() => onParse(record.id)}
             disabled={busy}
           >
@@ -123,11 +124,11 @@ export function ModelCard({ record, index, busy, onParse, onDelete }: ModelCardP
 
         <div className="model-card__actions-end">
           {confirmingDelete ? (
-            <div className="delete-confirm">
+            <div className="model-card__confirm">
               <span>删除模型和结构缓存？</span>
               <button
                 type="button"
-                className="text-button text-button--danger"
+                className="nv-text-button nv-text-button--danger"
                 onClick={() => {
                   setConfirmingDelete(false);
                   onDelete(record.id);
@@ -138,7 +139,7 @@ export function ModelCard({ record, index, busy, onParse, onDelete }: ModelCardP
               </button>
               <button
                 type="button"
-                className="text-button"
+                className="nv-text-button"
                 onClick={() => setConfirmingDelete(false)}
               >
                 取消
@@ -147,7 +148,7 @@ export function ModelCard({ record, index, busy, onParse, onDelete }: ModelCardP
           ) : (
             <button
               type="button"
-              className="icon-button icon-button--subtle"
+              className="nv-icon-button nv-icon-button--quiet"
               onClick={() => setConfirmingDelete(true)}
               aria-label={`删除 ${record.name}`}
               disabled={busy || isParsing}

@@ -1,44 +1,123 @@
-import { ArrowUpRight } from 'lucide-react';
-import { Link, NavLink } from 'react-router-dom';
+import {
+  ChartNoAxesColumnIncreasing,
+  CircleHelp,
+  GitCompareArrows,
+  Network,
+  Search,
+  Sun,
+} from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 
 import { BrandMark } from './BrandMark';
 
 export function AppHeader() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [query, setQuery] = useState('');
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), 2200);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  const exploreActive =
+    location.pathname === '/library' || location.pathname.startsWith('/models/');
+
+  function handleSearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const value = query.trim();
+    if (location.pathname.startsWith('/models/')) {
+      navigate(value ? `${location.pathname}?q=${encodeURIComponent(value)}` : location.pathname);
+      return;
+    }
+    navigate(value ? `/library?q=${encodeURIComponent(value)}` : '/library');
+  }
+
+  function showUpcoming(label: string) {
+    setNotice(`${label}将在后续版本开放`);
+  }
+
   return (
-    <header className="app-header">
-      <Link to="/library" className="brand" aria-label="ModelView Studio 模型库">
-        <BrandMark />
-        <span className="brand__word">
-          MODELVIEW <span>STUDIO</span>
+    <header className="nv-header">
+      <Link to="/library" className="nv-brand" aria-label="ModelView Studio 模型库">
+        <span className="nv-brand__mark">
+          <BrandMark />
         </span>
+        <span className="nv-brand__name">ModelView Studio</span>
       </Link>
 
-      <div className="app-header__center" aria-hidden="true">
-        <span>AI 模型结构观测台</span>
-        <span className="app-header__rule" />
-        <span className="app-header__tiny">STRUCTURE / INTERACTION / TRACE</span>
+      <nav className="nv-nav" aria-label="主导航">
+        <Link
+          to="/library"
+          className={`nv-nav__item ${exploreActive ? 'is-active' : ''}`}
+          aria-current={exploreActive ? 'page' : undefined}
+        >
+          <Network size={17} strokeWidth={2} />
+          模型探索
+        </Link>
+        <button
+          type="button"
+          className="nv-nav__item"
+          onClick={() => showUpcoming('模型对比')}
+          title="模型对比将在 V0.7 开放"
+        >
+          <GitCompareArrows size={17} strokeWidth={2} />
+          模型对比
+        </button>
+        <button
+          type="button"
+          className="nv-nav__item"
+          onClick={() => showUpcoming('分析报告')}
+          title="分析报告将在 V0.6 开放"
+        >
+          <ChartNoAxesColumnIncreasing size={17} strokeWidth={2} />
+          分析报告
+        </button>
+      </nav>
+
+      <form className="nv-search" role="search" onSubmit={handleSearch}>
+        <Search size={16} aria-hidden="true" />
+        <input
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="搜索模型、模块或功能..."
+          aria-label="全局搜索"
+          spellCheck={false}
+        />
+      </form>
+
+      <div className="nv-header__actions">
+        <button
+          type="button"
+          className="nv-header__icon"
+          aria-label="霓虹暗色主题"
+          title="当前主题：霓虹暗色"
+          onClick={() => setNotice('当前主题：霓虹暗色')}
+        >
+          <Sun size={19} />
+        </button>
+        <button
+          type="button"
+          className="nv-header__icon"
+          aria-label="帮助"
+          title="帮助文档见项目 README"
+          onClick={() => setNotice('帮助文档见项目 README')}
+        >
+          <CircleHelp size={19} />
+        </button>
+        <span className="nv-avatar" aria-label="当前用户 J">
+          J
+        </span>
       </div>
 
-      <nav className="app-header__nav" aria-label="主导航">
-        <NavLink
-          to="/library"
-          className={({ isActive }) => `header-link ${isActive ? 'is-active' : ''}`}
-        >
-          模型库
-        </NavLink>
-        <span className="version-tag">
-          V0.1 <span>ONNX</span>
-        </span>
-        <a
-          className="header-icon-link"
-          href="https://onnx.ai"
-          target="_blank"
-          rel="noreferrer"
-          aria-label="ONNX 官方网站"
-        >
-          <ArrowUpRight size={16} />
-        </a>
-      </nav>
+      {notice && (
+        <div className="nv-toast" role="status">
+          {notice}
+        </div>
+      )}
     </header>
   );
 }
