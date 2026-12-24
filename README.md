@@ -1,6 +1,6 @@
 # ModelView Studio
 
-**AI 模型结构可视化与交互分析平台 · V0.1 / V0.2**
+**AI 模型结构可视化与交互分析平台 · V0.1 / V0.2 / V0.3**
 
 把一次真实的 ONNX 或 PyTorch 解析变成可查询、可拆解、可定位的霓虹结构工作台：从输入张量到预测头，
 每一层都来自文件里的节点与连接，而不是手绘的示意图。界面按提供的
@@ -8,9 +8,9 @@
 
 ![模型工作区：Transformer 结构概览](docs/model-workspace.png)
 
-> 当前完成 [todo.md](todo.md) 的 **V0.1 全部任务 + V0.2 的 7 项 PyTorch 导入任务**（31 / 70，44.3%）。
-> 「3D 结构」是结构驱动的霓虹空间概览；Three.js 独立 3D 布局、真实前向回放、模型对比与
-> 分析报告仍属于后续版本。界面中标注「示例」「结构演示」的模块不冒充真实计算结果。
+> 当前完成 [todo.md](todo.md) 的 **V0.1 全部任务 + V0.2 的 7 项 PyTorch 导入任务 + V0.3 的
+> 10 项 Three.js 3D 结构探索任务**（41 / 70，58.6%）。真实前向回放、模型对比与分析报告仍属于后续版本。
+> 界面中标注「示例」「结构演示」的模块不冒充真实计算结果。
 
 ![PyTorch FX 工作区：真实模块树与源码行号](docs/model-workspace-pytorch.png)
 
@@ -20,8 +20,10 @@
   `.safetensors` / weights-only `.pt` 权重；实时展示上传、解析、成功、失败状态。
 - **霓虹工作台**：参考图式的顶部导航、模型库 / 模型信息 / 结构树三栏、3D 结构舞台、
   模块详情、执行流程动画与参数分布统计。
-- **3D 结构概览**：从 IR 的 Transformer Block、Attention 与 FFN 层级绘制青/紫霓虹叠层，
-  点击可查看模块，支持切换视角、重置与全屏；它不是 V0.3 的 Three.js 真实空间探索。
+- **Three.js 3D 结构探索**：同一份 Model IR 以「拓扑层 × 顶层模块分组」布置在三维空间；
+  OrbitControls 支持旋转、缩放、平移，初始投影适配整个模型。可调层间距、节点透明度与
+  选中节点颜色，按顶层图层显示/隐藏、开关有向连接线；双击模块展开，「返回上层」收起，
+  2D ↔ 3D 切换保留选中节点与展开状态。无 WebGL 时回退到 CSS 霓虹结构概览。
 - **可信的解析链路**：ONNX 在独立子进程中解析；上传的 Python 只在专门的 worker 子进程导入，
   API 进程从不执行它，`.pt` 仅经 `torch.load(weights_only=True)` 读取 state_dict。
 - **PyTorch FX + 模块树**：从 `named_modules()` 保留自定义模块层级，用 FX 节点连接数据流，
@@ -47,6 +49,8 @@
 ![2D 结构图：触发搜索后聚焦 Attention 内部 Softmax](docs/model-workspace-2d.png)
 
 ![PyTorch 源码映射：encoder.attention.q_proj 对应 model.py 第 19 行](docs/pytorch-source-map.png)
+
+![Three.js 3D 结构：17 个可见节点、15 层拓扑带与模块分组](docs/model-workspace-3d-threejs.png)
 
 ## 快速开始
 
@@ -83,8 +87,10 @@ pnpm exec vite --host 127.0.0.1 --port 5174 --strictPort
 在模型库页面选择或拖入 [transformer_demo.onnx](examples/transformer/transformer_demo.onnx)，
 名称可填 `Transformer Demo`，然后点击「上传并开始解析」。解析完成后点击「打开结构」：
 
-1. 默认进入霓虹 **3D 结构**：输入、2 个 Transformer block 的叠层、输出，右侧自动选中
-   Attention 并展示模块详情，底部是「结构演示」流程与参数分布。
+1. 默认进入 **Three.js 3D 结构**：Block 1 已展开、Attention 自动选中，HUD 显示
+   「17 节点 · 15 层 · 6 分组」，右侧是模块详情、底部是「结构演示」流程与参数分布。
+   「图层显示 / 外观设置」按钮可控制按顶层图层显示隐藏、层间距（3–9）、节点透明度、颜色与
+   有向连接线；场景支持拖动旋转、滚轮缩放、右键平移、重置视角与全屏。
 2. 点击上方 **2D 结构图**：会聚焦当前选中的 Attention（可见 17 个节点）；
    点击右上角「折叠全部模块」恢复 6 个顶层节点的全局概览。
 3. 点击左侧结构树中 Block 的展开箭头，可看到 Attention / FFN 与真实算子；
@@ -92,6 +98,8 @@ pnpm exec vite --host 127.0.0.1 --port 5174 --strictPort
 4. 右侧详情中切换「可视化」查看 `float32 [batch, 8, 8]`，切换「参数」查看 `axis = -1`、
    权重名与算子属性。热力图标注为示例，不是实际前向权重。
 5. 双击 Attention 模块或点击节点右上角箭头可继续拆解；在左侧模块树中可折叠。
+6. 在 3D 中双击 `Transformer block 2` 可展开（28 个可见节点），此时「返回上层 · Transformer block 2」
+   可收起；切换到 2D 再切回 3D，选中节点与展开状态保持不变。
 
 示例模型由 [generate_demo.py](examples/transformer/generate_demo.py) 生成：两层 pre-norm
 Transformer，包含 36 个 ONNX 算子、45 条边、6 个推断模块（其中 2 个 Attention、
@@ -118,6 +126,20 @@ Transformer，包含 36 个 ONNX 算子、45 条边、6 个推断模块（其中
 
 `uv sync` 会安装 PyTorch 与 Safetensors（当前锁定 torch 2.16.0 / safetensors 0.8.0）。
 
+### 5. MoE / 多模态架构健壮性样例（V0.2 解析器的额外验证）
+
+- **MoE**：[examples/moe_demo/model.py](examples/moe_demo/model.py) 含 `TopKRouter`、
+  `SparseMoEBlock` 与 4 个 `Expert`；`nn.ModuleList` 的层级在 3D/模块树中保留，`topk` /
+  `where` 路由算子可被 FX 跟踪。期望 47 个算子、7 个模块、66 条边、5,408 个参数、无 warning。
+- **多模态**：[examples/multimodal_demo/model.py](examples/multimodal_demo/model.py) 含
+  `VisionEncoder`（Conv2d patch）、`TextEncoder`、`CrossModalAttentionFusion` 与分类头；
+  两个输入 `pixel_values [2, 3, 8, 8]` 和 `token_ids [2, 6]` 同时保留，输出 `[2, 4]`。
+  期望 24 个算子、3 个模块、28 条边、3,444 个参数、无 warning。
+
+两组样例都通过模型库的 **PyTorch / Safetensors** 页签以真实 UI 导入（`config.json` +
+`weights.safetensors` 可选）。截图见 [MoE 工作区](docs/model-workspace-moe.png) 和
+[多模态工作区](docs/model-workspace-multimodal.png)。重新生成权重可运行各自的 `make_weights.py`。
+
 ## 工程结构
 
 ```text
@@ -141,11 +163,15 @@ Transformer，包含 36 个 ONNX 算子、45 条边、6 个推断模块（其中
 │   ├── src/pages/             # 模型库 / 模型工作区
 │   ├── src/lib/graph.ts       # 可见节点、边重映射、搜索的纯函数
 │   ├── src/lib/modelInsight.ts # 结构流程、参数分布、排序的结构推导
+│   ├── src/lib/modelScene3D.ts # 3D 拓扑层 × 模块分组的纯函数布局
+│   ├── src/components/ThreeStructureScene.tsx # Three.js 场景、相机、OrbitControls、交互
 │   ├── src/visualization/     # 布局
 │   ├── src/stores/            # Zustand 工作区状态
 │   └── src/types/model.ts     # Model IR 的 TypeScript 映射
 ├── examples/transformer/      # 可复现的示例 ONNX 与生成脚本
 ├── examples/pytorch_demo/     # V0.2 示例：model.py、config.json、weights.safetensors
+├── examples/moe_demo/         # V0.2 健壮性样例：Top-2 MoE + 4 个 Expert
+├── examples/multimodal_demo/  # V0.2 健壮性样例：图像/文本双输入 + 跨模态注意力融合
 ├── tests/                     # API 与解析器测试
 ├── docs/                      # 架构、依赖许可证、截图
 └── todo.md                    # 开发清单与当前完成百分比
@@ -174,7 +200,7 @@ Transformer，包含 36 个 ONNX 算子、45 条边、6 个推断模块（其中
 # 后端：解析器、IR 不变量、上传/解析/IR/删除/失败重试/上传上限
 .venv/bin/python -m pytest
 
-# 前端：嵌套展开的可见性与边映射、搜索、布局无重叠与性能、Zustand
+# 前端：嵌套展开、搜索、2D/3D 布局、布局无重叠与性能、Zustand
 cd frontend
 pnpm test
 pnpm typecheck
@@ -183,9 +209,11 @@ pnpm format:check
 pnpm build
 ```
 
-浏览器端到端冒烟脚本位于 [tests/e2e/smoke.cjs](tests/e2e/smoke.cjs)（ONNX 全链路）与
-[tests/e2e/pytorch.cjs](tests/e2e/pytorch.cjs)（PyTorch 代码/配置/Safetensors、源码行号、
-版本切换与仅权重提示）。它们需要本机已安装 Playwright 和 Chromium；例如：
+浏览器端到端脚本：[tests/e2e/smoke.cjs](tests/e2e/smoke.cjs)（ONNX 全链路）、
+[tests/e2e/pytorch.cjs](tests/e2e/pytorch.cjs)（PyTorch 导入 / 源码行号 / 版本切换）、
+[tests/e2e/three.cjs](tests/e2e/three.cjs)（Three.js 图层、外观、3D 选择、双击展开、2D 切换）
+与 [tests/e2e/architectures.cjs](tests/e2e/architectures.cjs)（MoE / 多模态 UI 导入）。
+它们需要本机已安装 Playwright 和 Chromium；无头模式脚本会启用 SwiftShader WebGL：
 
 ```bash
 MODELVIEW_BASE_URL=http://127.0.0.1:5173 \
@@ -193,6 +221,8 @@ MODELVIEW_API_URL=http://127.0.0.1:8000 \
 PLAYWRIGHT_PATH="$HOME/.npm-global/lib/node_modules/playwright" \
 node tests/e2e/smoke.cjs
 node tests/e2e/pytorch.cjs
+node tests/e2e/three.cjs
+node tests/e2e/architectures.cjs
 ```
 
 ## 配置
@@ -217,9 +247,11 @@ node tests/e2e/pytorch.cjs
   只读文件系统的操作系统沙箱。
 - 子图识别是结构推断，会明确标记 `inferred`，不声称能还原训练时的 Python 源码语义。
   `trainable` 在 ONNX 中无法可靠判断，检查器如实显示不可用。
-- 真实前向 Trace、真实 Attention 权重热力图、Three.js 3D 空间布局、模型对比与导出尚未实现，见
-  [todo.md](todo.md) 的 V0.3+ 任务。界面中的「注意力权重（示例）」是固定的示例数据，
+- 真实前向 Trace、真实 Attention 权重热力图、模型对比与导出等尚未实现，见
+  [todo.md](todo.md) 的 V0.4+ 任务。界面中的「注意力权重（示例）」是固定的示例数据，
   「执行流程动画」是标注了「结构演示」的结构序列，二者都不是真实推理结果。
+- 3D 场景是用 Three.js 0.162 对静态 IR 的独立空间布局与交互（选择 / 展开 / 显隐 / 样式），
+  不是执行轨迹的可视化；场景超过 500 个可见节点时会提示折叠模块或切换 2D。
 - PyTorch FX 使用示例输入（`example_inputs()`）时的 Shape 是静态推断出来的，不是 Hooks 采集的
   运行结果；未提供示例输入时维度显示未知。FX 无法跟踪动态控制流时只保留 `named_modules()`
   的模块树，不伪造边。

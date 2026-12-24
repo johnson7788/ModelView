@@ -164,6 +164,14 @@ export function ModelInfoPanel({
   const layerCount = blockCount || topModuleCount;
   const inputShape = ir.inputs[0];
   const outputShape = ir.outputs[0];
+  const inputShapeText = inputShape
+    ? ir.inputs.length > 1
+      ? `${ir.inputs.length} 个 · ${formatShape(inputShape.shape)}`
+      : formatShape(inputShape.shape)
+    : '—';
+  const inputShapeTitle = ir.inputs
+    .map((tensor) => `${tensor.name}: ${formatShape(tensor.shape)}`)
+    .join(' · ');
   const bundleRoles = artifacts
     .filter((artifact) => artifact.role !== 'model')
     .map((artifact) =>
@@ -236,7 +244,7 @@ export function ModelInfoPanel({
         </div>
         <div>
           <dt>输入形状</dt>
-          <dd title={inputShape?.name}>{formatShape(inputShape?.shape ?? null)}</dd>
+          <dd title={inputShapeTitle || inputShape?.name}>{inputShapeText}</dd>
         </div>
         <div>
           <dt>输出形状</dt>

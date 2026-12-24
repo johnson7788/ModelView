@@ -132,7 +132,11 @@ async function selectSearchResult(page, query, preferredText) {
 async function main() {
   assert(fs.existsSync(DEMO_PATH), `demo ONNX missing: ${DEMO_PATH}`);
   const { chromium } = loadPlaywright();
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({
+    headless: true,
+    // Headless shell needs SwiftShader for the Three.js WebGL1 context.
+    args: ['--use-gl=angle', '--use-angle=swiftshader'],
+  });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, locale: 'zh-CN' });
   page.setDefaultTimeout(12000);
 
@@ -168,10 +172,18 @@ async function main() {
     await page.waitForSelector('.nv-studio-page');
     await page.waitForTimeout(900);
     assert((await page.locator('.scene3d').count()) === 1, '3D structure stage missing');
-    assert((await page.locator('.scene3d__group').count()) === 2, 'expected two transformer block stacks');
+    await page.waitForSelector('.scene3d--three canvas.scene3d-three__canvas');
+    await page.waitForFunction(() => document.querySelectorAll('.scene3d-three__label').length === 17);
+    assert(
+      (await page.locator('.scene3d--three').getAttribute('data-layout-nodes')) === '17',
+      'Three.js scene did not receive the 17 default visible nodes',
+    );
+    assert(
+      (await page.locator('.scene3d__step-count').innerText()).trim() === '3 / 5',
+      'default structural step is not block index',
+    );
     assert((await page.locator('.detail-identity__copy h3').innerText()).includes('Attention'), 'default module detail missing');
-    assert((await page.locator('.scene3d__step-count').innerText()).trim() === '3 / 5', 'default structural step is not block index');
-    console.log('✓ neon workbench default: 3D structure, module detail and structural playback');
+    console.log('✓ neon workbench default: Three.js 3D scene with 17 nodes and structural playback');
 
     // The top-bar global search should also find module nodes while in a model workspace.
     await page.getByLabel('全局搜索').fill('Softmax');

@@ -1,4 +1,4 @@
-# ModelView Studio 架构（V0.1 / V0.2）
+# ModelView Studio 架构（V0.1 / V0.2 / V0.3）
 
 ## 1. 一图看懂数据链路
 
@@ -155,13 +155,11 @@ POST /api/models/{id}/parse（202） ──► 后台任务 ModelService.parse_m
 视觉结构以参考图为准：顶栏（品牌 / 模型探索 / 模型对比 / 分析报告 / 全局搜索），左侧
 模型库、模型信息和结构树，中间 3D 结构舞台与 2D 图签，右侧模块详情，底部执行流程与模型统计。
 样式集中在 [frontend/src/index.css](../frontend/src/index.css) 与
-[frontend/src/workspace.css](../frontend/src/workspace.css)，装饰使用 CSS 与内联 SVG，
-没有新增图片或运行时依赖。
+[frontend/src/workspace.css](../frontend/src/workspace.css)，装饰使用 CSS 与内联 SVG；
+V0.3 另行加入 Three.js（`three@0.162`）用于交互式 3D 场景。
 
-- **3D 结构舞台**（`StructureScene3D`）：读取 IR 的顶层 Transformer Block（否则取其他顶层模块），
-  每个 Block 以 `children.length` 个 CSS 玻璃叠层呈现，颜色由 `data-tone` 交替控制。
-  点击叠层/输入输出会写入同一个 `selectedNodeId`；切换视角、重置、全屏只作用于展示层。
-  它是 IR 驱动的结构概览，不是 V0.3 的 Three.js 场景，不会生成或假装真实张量计算。
+- **3D 结构舞台**（`ThreeStructureScene`）：V0.3 的 Three.js 场景，见 §5.2；
+  没有 WebGL 时 `StructureScene3D` 的 CSS 霓虹叠层作为降级展示。
 - **工作区导航**：`WorkspaceSidebar.tsx` 的模型库从 `GET /api/models` 读取并刷新；
   `ModelOutline` 使用同一 IR 的 `orderedTopLevelNodes` / `orderedChildren` 排序，
   模块子项排序把 Attention / FFN 模块放在前面，保持选中项在默认展开的 Block 中可见。
@@ -179,6 +177,37 @@ POST /api/models/{id}/parse（202） ──► 后台任务 ModelService.parse_m
   让细节面板、模块树高亮和 3D 舞台保持一致；默认展示 3D 结构，点击「2D 结构图」或搜索
   会聚焦选中节点；点击「折叠全部模块」回到 6 个顶层节点的全局 2D 概览。
 
+### 5.2 Three.js 3D 结构探索（V0.3）
+
+纯函数布局 [frontend/src/lib/modelScene3D.ts](../frontend/src/lib/modelScene3D.ts) 与
+[`ThreeStructureScene.tsx`](../frontend/src/components/ThreeStructureScene.tsx) 共用同一份
+Model IR、`getVisibleNodeIds` 和 `buildVisibleEdges` —— 2D 与 3D 的可见性规则完全一致。
+
+- **独立 3D 布局**：对可见图做最长路径分层，x 轴 = 拓扑层 × `layerSpacing`；z 轴 = 顶层节点
+  （展开模块的子树共享其顶层根的分组带）；同一「分组 × 层」的兄弟节点沿 y 排开。
+  x 轴层间距可在 3–9 间调整；无边的 module-tree fallback 按层级深度分层而不会堆叠。
+  `hiddenRootIds` 会删掉整个顶层根的子树与相关边。
+- **相机与画幅**：`PerspectiveCamera(42°)` 初始位置通过投影八个 AABB 角点、迭代居中并
+  缩放距离，使当前全部节点落入 NDC [-0.9, 0.9] 并留出边距。`ResizeObserver` 更新渲染器与相机
+  aspect；只有布局（展开/显隐/层距）变化或点击「重置视角」才重新 fit，选中/样式变化保留视角。
+  `OrbitControls` 提供拖动旋转、滚轮缩放、右键平移；`maxDistance=170`、阻尼与触控旋转均开启。
+- **几何与连接**：每个可见节点是分类色的 `MeshStandardMaterial` 3D 盒 + `EdgesGeometry` 轮廓；
+  选中有更亮的描边与内扩 1.075× 的 halo。节点间用 `CatmullRomCurve3` 曲线连接，末端是
+  `ConeGeometry` 箭头；布局的层级测试确认任意可见边的 target 层 > source 层（跨层布线）。
+  CSS2D 标签附在节点上方：模块 / IO / 顶层节点始终可见，细节算子标签在密集场景（>12 节点）
+  静默，鼠标悬停盒体时通过射线检测显示；点选可由盒体 raycast 或标签按钮触发。
+- **图层与外观**：工具栏 `打开 3D 图层显示` 列出所有顶层根，checkbox 可整层隐藏/恢复；
+  `打开 3D 外观设置` 可调层间距、节点透明度（0.2–1）、开关有向连接线、为当前选中节点改色
+  （`colorOverrides` 按节点 id 持久到本次场景）与恢复分类配色。「重置视角」只重置相机与
+  fit，不改变展开状态。可见节点超过 500 时提示折叠或切回 2D，不强行生成超大 WebGL 对象树。
+- **展开与联动**：双击模块（raycast 或标签）调用与 2D 相同的 Zustand `toggleModule`，并
+  自动 fit；展开后该模块隐藏、子节点出现、HUD 更新可见计数。`expandedAncestor` 出现
+  「返回上层，收起 …」按钮，收起最近的已展开祖先并把选择移回该模块。选中节点、展开集合、
+  搜索聚焦在 2D ↔ 3D 间共享；切 2D 时 `show2D` 只在当前选中节点仍可见时请求 `fitView`，
+  不修改 `expandedModules`（如被隐藏则让 React Flow 自己适配全景）。
+- **生命周期**：渲染器、CSS2D 渲染器、raycast 监听与 `requestAnimationFrame` 在组件卸载时
+  停止并 `dispose` geometry/material；StrictMode 二次挂载也会重新初始化相机。
+
 ## 6. HTTP API 与持久化
 
 - 元数据：`data/modelview.sqlite3`（WAL，表 `models`，含 `artifacts_json` 文件清单）。
@@ -192,6 +221,7 @@ POST /api/models/{id}/parse（202） ──► 后台任务 ModelService.parse_m
 
 - **PyTorch（V0.2）**：新增 `pytorch_fx_parser.py` 产出同一个 `ModelIR`；`source` 记录模块路径与源码位置，
   FX 失败时 fallback 到模块树，不要改 2D 渲染器。
-- **3D（V0.3）**：只替换投影层，仍消费同一 IR 的 `nodes/edges`；采用独立空间布局。
+- **3D（V0.3，已实现）**：Three.js 场景消费同一 IR 的 `nodes/edges` 并沿用 `expandedModules`；
+  后续 3D 效果可替换 `modelScene3D.ts` 的布局或 `ThreeStructureScene` 的渲染层而不改解析器。
 - **Trace（V0.4）**：写 `execution` 字段而不是覆盖静态 Shape。
 - **对比（V0.7）**：在 IR 上做节点匹配与差异，2D/3D 共用差异集合。

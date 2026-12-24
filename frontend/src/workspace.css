@@ -3284,3 +3284,390 @@
 .detail-source-line.is-highlight .detail-source-line__no {
   color: var(--nv-gold);
 }
+
+/* ============================================================
+   Three.js structure scene (V0.3)
+   ============================================================ */
+
+.scene3d--three {
+  background:
+    radial-gradient(ellipse at 50% 38%, rgba(31, 89, 170, 0.27), transparent 58%),
+    linear-gradient(180deg, rgba(5, 19, 40, 0.95), rgba(4, 13, 29, 0.98));
+}
+
+.scene3d-three__viewport {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.scene3d-three__canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+
+.scene3d-three__canvas:active {
+  cursor: grabbing;
+}
+
+.scene3d-three__labels {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.scene3d-three__label {
+  max-width: 158px;
+  overflow: hidden;
+  padding: 2px 5px;
+  border: 1px solid rgba(94, 156, 226, 0.28);
+  border-radius: 4px;
+  background: rgba(3, 13, 29, 0.78);
+  box-shadow: inset 2px 0 0 var(--node-color);
+  color: #aac9e8;
+  font-family: var(--nv-mono);
+  font-size: 8px;
+  line-height: 1.35;
+  letter-spacing: 0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+  transition:
+    color 0.15s ease,
+    background 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.scene3d-three__label:hover {
+  border-color: rgba(113, 201, 255, 0.65);
+  background: rgba(12, 37, 67, 0.92);
+  color: #e4f7ff;
+}
+
+.scene3d--label-quiet .scene3d-three__label.is-detail:not(.is-selected):not(.is-root) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.scene3d--label-quiet .scene3d-three__label.is-detail.is-hovered:not(.is-selected):not(.is-root) {
+  opacity: 1;
+}
+
+.scene3d-three__label.is-selected {
+  border-color: var(--node-color);
+  background: rgba(8, 31, 59, 0.98);
+  box-shadow:
+    inset 2px 0 0 var(--node-color),
+    0 0 17px color-mix(in srgb, var(--node-color) 44%, transparent);
+  color: #ffffff;
+}
+
+.scene3d-three__hud {
+  position: absolute;
+  top: 14px;
+  left: 16px;
+  z-index: 5;
+  display: flex;
+  max-width: min(48%, 390px);
+  flex-direction: column;
+  gap: 3px;
+  pointer-events: none;
+}
+
+.scene3d-three__hud > span:not(.scene3d-three__eyebrow) {
+  color: var(--nv-text-3);
+  font-size: 9px;
+}
+
+.scene3d-three__eyebrow {
+  color: var(--nv-cyan);
+  font-family: var(--nv-mono);
+  font-size: 8px;
+  letter-spacing: 0.12em;
+}
+
+.scene3d-three__hud strong {
+  color: #e0f2ff;
+  font-size: 12px;
+  font-weight: 560;
+  line-height: 1.3;
+}
+
+.scene3d-three__up {
+  align-self: flex-start;
+  margin-top: 5px;
+  padding: 3px 7px;
+  border: 1px solid rgba(86, 160, 242, 0.38);
+  border-radius: 4px;
+  background: rgba(10, 35, 67, 0.76);
+  color: #a9ddff;
+  font-size: 9px;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.scene3d-three__up:hover {
+  border-color: var(--nv-cyan);
+  color: #ffffff;
+}
+
+.scene3d-three__toolbar button.is-active {
+  border-color: rgba(86, 190, 255, 0.74);
+  background: rgba(22, 86, 159, 0.55);
+  color: #effcff;
+}
+
+.scene3d-three__panel {
+  position: absolute;
+  top: 54px;
+  right: 14px;
+  z-index: 7;
+  display: flex;
+  width: 252px;
+  max-height: calc(100% - 112px);
+  flex-direction: column;
+  padding: 10px 11px 11px;
+  border: 1px solid rgba(83, 158, 246, 0.4);
+  border-radius: 9px;
+  background: rgba(6, 22, 44, 0.96);
+  box-shadow:
+    0 18px 45px rgba(0, 8, 22, 0.55),
+    0 0 30px rgba(35, 122, 255, 0.1);
+  color: var(--nv-text-2);
+  font-size: 10px;
+  backdrop-filter: blur(14px);
+}
+
+.scene3d-three__panel > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--nv-line);
+  color: var(--nv-text);
+  font-size: 10px;
+  font-weight: 560;
+}
+
+.scene3d-three__panel > header button {
+  display: grid;
+  width: 21px;
+  height: 21px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--nv-text-3);
+  cursor: pointer;
+}
+
+.scene3d-three__panel > header button:hover {
+  background: rgba(67, 133, 214, 0.2);
+  color: var(--nv-text);
+}
+
+.scene3d-three__layer-list {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1px;
+  margin: 6px 0;
+  overflow: auto;
+}
+
+.scene3d-three__layer-list label {
+  display: grid;
+  grid-template-columns: 15px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 2px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.scene3d-three__layer-list label:hover {
+  background: rgba(52, 111, 183, 0.16);
+}
+
+.scene3d-three__layer-list input {
+  width: 12px;
+  height: 12px;
+  margin: 0;
+  accent-color: #4ac6ff;
+}
+
+.scene3d-three__layer-list span {
+  overflow: hidden;
+  color: var(--nv-text);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scene3d-three__layer-list small {
+  max-width: 74px;
+  overflow: hidden;
+  color: var(--nv-text-3);
+  font-family: var(--nv-mono);
+  font-size: 7.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scene3d-three__panel p {
+  margin: 4px 0;
+  color: var(--nv-text-3);
+  font-size: 8.5px;
+  line-height: 1.5;
+}
+
+.scene3d-three__panel > footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 7px;
+  padding-top: 8px;
+  border-top: 1px solid var(--nv-line);
+}
+
+.scene3d-three__panel > footer button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 7px;
+  border: 1px solid rgba(78, 137, 215, 0.3);
+  border-radius: 4px;
+  background: rgba(15, 46, 86, 0.62);
+  color: var(--nv-text-2);
+  font-size: 8.5px;
+  cursor: pointer;
+}
+
+.scene3d-three__panel > footer button:hover:not(:disabled) {
+  border-color: var(--nv-cyan);
+  color: var(--nv-text);
+}
+
+.scene3d-three__panel > footer button:disabled {
+  cursor: default;
+  opacity: 0.38;
+}
+
+.scene3d-three__field,
+.scene3d-three__color {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 9px;
+}
+
+.scene3d-three__field label,
+.scene3d-three__color label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.scene3d-three__field small,
+.scene3d-three__color small {
+  max-width: 132px;
+  overflow: hidden;
+  color: var(--nv-text-3);
+  font-family: var(--nv-mono);
+  font-size: 8px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scene3d-three__field input[type='range'] {
+  width: 100%;
+  height: 3px;
+  accent-color: #42bdff;
+  cursor: pointer;
+}
+
+.scene3d-three__check {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 11px;
+  cursor: pointer;
+}
+
+.scene3d-three__check input {
+  width: 12px;
+  height: 12px;
+  margin: 0;
+  accent-color: #4ac6ff;
+}
+
+.scene3d-three__color {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.scene3d-three__color label {
+  flex: 1;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.scene3d-three__color input[type='color'] {
+  width: 30px;
+  height: 23px;
+  padding: 1px;
+  border: 1px solid var(--nv-line);
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.scene3d-three__notice {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 4;
+  max-width: 70%;
+  padding: 12px 15px;
+  border: 1px solid rgba(90, 160, 240, 0.32);
+  border-radius: 8px;
+  background: rgba(6, 22, 44, 0.95);
+  color: var(--nv-text-2);
+  font-size: 11px;
+  line-height: 1.7;
+  text-align: center;
+  transform: translate(-50%, -50%);
+}
+
+.scene3d-three__notice button {
+  margin-left: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--nv-cyan);
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+@media (max-width: 1290px) {
+  .scene3d-three__hud {
+    max-width: 52%;
+  }
+
+  .scene3d-three__label {
+    max-width: 120px;
+    font-size: 7.5px;
+  }
+}

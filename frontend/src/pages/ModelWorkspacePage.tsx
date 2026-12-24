@@ -19,11 +19,11 @@ import { GraphCanvas } from '../components/GraphCanvas';
 import { ModelOutline } from '../components/ModelOutline';
 import { ModelStatsPanel } from '../components/ModelStatsPanel';
 import { NodeInspector } from '../components/NodeInspector';
-import { StructureScene3D } from '../components/StructureScene3D';
+import { ThreeStructureScene } from '../components/ThreeStructureScene';
 import { ModelInfoPanel, ModelLibraryPanel } from '../components/WorkspaceSidebar';
 import { getModel, getModelIR, listModels, parseModel, toErrorMessage } from '../lib/api';
 import { formatBytes, shortHash } from '../lib/format';
-import { getAncestorIds, getExpansionToReveal, indexNodes } from '../lib/graph';
+import { getAncestorIds, getExpansionToReveal, getVisibleNodeIds, indexNodes } from '../lib/graph';
 import { defaultSelectionId } from '../lib/modelInsight';
 import { useFlowPlayback } from '../lib/useFlowPlayback';
 import { useWorkspaceStore } from '../stores/workspaceStore';
@@ -188,11 +188,13 @@ function WorkspaceExplorer({ record, ir }: WorkspaceExplorerProps) {
   }, [ir]);
 
   const focusNode = useCallback(
-    (nodeId: string) => {
+    (nodeId: string, reveal = true) => {
       const byId = indexNodes(ir);
-      const current = useWorkspaceStore.getState().expandedModules;
-      const next = getExpansionToReveal(nodeId, byId, current);
-      setExpandedModules(next);
+      if (reveal) {
+        const current = useWorkspaceStore.getState().expandedModules;
+        const next = getExpansionToReveal(nodeId, byId, current);
+        setExpandedModules(next);
+      }
       selectNode(nodeId);
       setViewMode('2d');
       setFocusRequest({ nodeId, nonce: Date.now() });
@@ -214,8 +216,10 @@ function WorkspaceExplorer({ record, ir }: WorkspaceExplorerProps) {
   }, [focusRequest, fitView]);
 
   function show2D() {
-    if (selectedNodeId) focusNode(selectedNodeId);
-    else setViewMode('2d');
+    setViewMode('2d');
+    if (!selectedNodeId) return;
+    const visible = getVisibleNodeIds(ir, expandedModules);
+    if (visible.has(selectedNodeId)) focusNode(selectedNodeId, false);
   }
 
   return (
@@ -317,7 +321,7 @@ function WorkspaceExplorer({ record, ir }: WorkspaceExplorerProps) {
 
               <div className="nv-panel structure-card">
                 {viewMode === '3d' ? (
-                  <StructureScene3D ir={ir} playback={playback} />
+                  <ThreeStructureScene ir={ir} playback={playback} />
                 ) : (
                   <div className="structure-card__graph">
                     <GraphCanvas ir={ir} />

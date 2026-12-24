@@ -138,7 +138,7 @@ function SceneTerminal({
   );
 }
 
-function ScenePlaybackBar({ playback }: { playback: FlowPlayback }) {
+export function ScenePlaybackBar({ playback }: { playback: FlowPlayback }) {
   const { index, count, playing } = playback;
   const progress = count > 1 ? (index / (count - 1)) * 100 : 0;
   return (
