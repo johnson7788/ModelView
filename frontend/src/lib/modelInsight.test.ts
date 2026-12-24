@@ -22,6 +22,22 @@ describe('model insight ordering', () => {
     expect(orderedChildren(ir, block).map((node) => node.id)).toEqual(['module:attn', 'op:c']);
     expect(defaultSelectionId(ir)).toBe('module:attn');
   });
+
+  it('also honors the PyTorch FX order_index fallback', () => {
+    const ir = makeFixtureIR();
+    for (const node of ir.nodes) {
+      if (typeof node.metadata.onnx_index === 'number') {
+        node.metadata.order_index = node.metadata.onnx_index;
+        delete node.metadata.onnx_index;
+      }
+    }
+    expect(orderedTopLevelNodes(ir).map((node) => node.id)).toEqual([
+      'io:in',
+      'module:block',
+      'op:d',
+      'io:out',
+    ]);
+  });
 });
 
 describe('structural flow storyboard', () => {

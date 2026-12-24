@@ -3,8 +3,16 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 
 import { ModelCard } from '../components/ModelCard';
+import { PyTorchUploadPanel } from '../components/PyTorchUploadPanel';
 import { UploadPanel, type UploadState } from '../components/UploadPanel';
-import { deleteModel, listModels, parseModel, toErrorMessage, uploadModel } from '../lib/api';
+import {
+  deleteModel,
+  listModels,
+  parseModel,
+  toErrorMessage,
+  uploadModel,
+  uploadPytorchModel,
+} from '../lib/api';
 import { formatCompactNumber } from '../lib/format';
 import type { ModelRecord } from '../types/model';
 
@@ -33,6 +41,7 @@ export function ModelLibraryPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [busyModelId, setBusyModelId] = useState<string | null>(null);
   const [uploadState, setUploadState] = useState<UploadState>({ phase: 'idle' });
+  const [importMode, setImportMode] = useState<'onnx' | 'pytorch'>('onnx');
 
   const refreshModels = useCallback(async () => {
     try {
@@ -117,6 +126,35 @@ export function ModelLibraryPage() {
     [refreshModels],
   );
 
+  const handlePytorchUpload = useCallback(
+    async (
+      code: File,
+      name: string,
+      version: string,
+      config: File | null,
+      weights: File | null,
+    ): Promise<boolean> => {
+      setNotice(null);
+      setUploadState({ phase: 'uploading', filename: code.name });
+      try {
+        const record = await uploadPytorchModel(code, name, version, config, weights);
+        setUploadState({ phase: 'parsing', filename: code.name, modelId: record.id });
+        await parseModel(record.id);
+        await refreshModels();
+        return true;
+      } catch (error) {
+        setUploadState({
+          phase: 'error',
+          filename: code.name,
+          message: toErrorMessage(error),
+        });
+        await refreshModels();
+        return false;
+      }
+    },
+    [refreshModels],
+  );
+
   const handleParse = useCallback(
     async (modelId: string) => {
       setNotice(null);
@@ -170,7 +208,7 @@ export function ModelLibraryPage() {
           <h1 id="library-title">
             模型探索<span>.</span>
           </h1>
-          <p>导入 ONNX 模型，在霓虹结构工作台中查看层级、张量、参数和算子连接。</p>
+          <p>导入 ONNX 或 PyTorch 模型，在霓虹结构工作台中查看层级、张量、参数和算子连接。</p>
         </div>
         <div className="nv-hero-stats" aria-label="模型库统计">
           <div>
@@ -257,7 +295,7 @@ export function ModelLibraryPage() {
                 <p>
                   {query
                     ? '换一个关键词，或清除筛选查看全部模型。'
-                    : '从右侧导入一个 ONNX 文件，开始搭建模型结构现场。'}
+                    : '从右侧导入 ONNX 或 PyTorch 模型，开始搭建模型结构现场。'}
                 </p>
                 {query ? (
                   <Link to="/library" className="nv-text-link">
@@ -286,14 +324,46 @@ export function ModelLibraryPage() {
           )}
         </section>
 
-        <UploadPanel state={displayedUploadState} onUpload={handleUpload} />
+        <div className="nv-import-column">
+          <div className="nv-import-tabs" role="tablist" aria-label="导入格式">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={importMode === 'onnx'}
+              className={importMode === 'onnx' ? 'is-active' : ''}
+              onClick={() => {
+                setImportMode('onnx');
+                setUploadState({ phase: 'idle' });
+              }}
+            >
+              ONNX
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={importMode === 'pytorch'}
+              className={importMode === 'pytorch' ? 'is-active' : ''}
+              onClick={() => {
+                setImportMode('pytorch');
+                setUploadState({ phase: 'idle' });
+              }}
+            >
+              PyTorch / Safetensors
+            </button>
+          </div>
+          {importMode === 'onnx' ? (
+            <UploadPanel state={displayedUploadState} onUpload={handleUpload} />
+          ) : (
+            <PyTorchUploadPanel state={displayedUploadState} onUpload={handlePytorchUpload} />
+          )}
+        </div>
       </div>
 
       <footer className="nv-library-footer">
         <span>
           <Database size={13} /> LOCAL WORKSPACE · 数据仅保存在当前服务
         </span>
-        <span>MODELVIEW STUDIO / V0.1</span>
+        <span>MODELVIEW STUDIO / V0.2</span>
       </footer>
     </main>
   );

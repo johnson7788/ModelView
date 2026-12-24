@@ -11,7 +11,12 @@ function orderOfNode(
   if (cached !== undefined) return cached;
   let order: number;
   if (node.kind === 'op') {
-    order = typeof node.metadata.onnx_index === 'number' ? node.metadata.onnx_index : 1_000_000;
+    order =
+      typeof node.metadata.onnx_index === 'number'
+        ? node.metadata.onnx_index
+        : typeof node.metadata.order_index === 'number'
+          ? node.metadata.order_index
+          : 1_000_000;
   } else if (node.kind === 'io') {
     order = node.io_role === 'input' ? -1 : 1_000_000_000;
   } else {

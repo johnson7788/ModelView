@@ -15,6 +15,12 @@ class ParseError(BaseModel):
     message: str
 
 
+class ModelArtifact(BaseModel):
+    role: Literal["model", "code", "config", "weights"]
+    filename: str
+    size: int
+
+
 class ModelRecord(BaseModel):
     id: str
     name: str
@@ -28,11 +34,22 @@ class ModelRecord(BaseModel):
     parse_status: ParseStatus
     parse_error: ParseError | None = None
     summary: ModelSummary | None = None
+    artifacts: list[ModelArtifact] = Field(default_factory=list)
 
 
 class ModelListResponse(BaseModel):
     items: list[ModelRecord]
     total: int
+
+
+class SourceFile(BaseModel):
+    path: str
+    language: str
+    content: str
+
+
+class ModelSourceResponse(BaseModel):
+    files: list[SourceFile]
 
 
 class HealthResponse(BaseModel):

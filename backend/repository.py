@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator
 
-from backend.schemas.api import ModelRecord, ParseError
+from backend.schemas.api import ModelArtifact, ModelRecord, ParseError
 from backend.schemas.model_ir import ModelSummary
 
 
@@ -55,12 +55,17 @@ class ModelRepository:
                         parse_status IN ('uploaded', 'parsing', 'parsed', 'failed')
                     ),
                     parse_error_json TEXT,
-                    summary_json TEXT
+                    summary_json TEXT,
+                    artifacts_json TEXT
                 );
                 CREATE INDEX IF NOT EXISTS idx_models_created_at
                     ON models(created_at DESC);
                 """
             )
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(models)").fetchall()}
+            if "artifacts_json" not in columns:
+                # Existing V0.1 data directories migrate without losing records.
+                conn.execute("ALTER TABLE models ADD COLUMN artifacts_json TEXT")
 
     @staticmethod
     def _to_record(row: sqlite3.Row) -> ModelRecord:
@@ -73,6 +78,11 @@ class ModelRepository:
             ModelSummary.model_validate(json.loads(row["summary_json"]))
             if row["summary_json"]
             else None
+        )
+        artifacts = (
+            [ModelArtifact.model_validate(item) for item in json.loads(row["artifacts_json"])]
+            if row["artifacts_json"]
+            else []
         )
         return ModelRecord(
             id=row["id"],
@@ -87,6 +97,7 @@ class ModelRepository:
             parse_status=row["parse_status"],
             parse_error=parse_error,
             summary=summary,
+            artifacts=artifacts,
         )
 
     def create(self, record: ModelRecord) -> ModelRecord:
@@ -95,8 +106,9 @@ class ModelRepository:
                 """
                 INSERT INTO models (
                     id, name, version, format, original_filename, file_size, sha256,
-                    created_at, updated_at, parse_status, parse_error_json, summary_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    created_at, updated_at, parse_status, parse_error_json, summary_json,
+                    artifacts_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     record.id,
@@ -111,6 +123,10 @@ class ModelRepository:
                     record.parse_status,
                     record.parse_error.model_dump_json() if record.parse_error else None,
                     record.summary.model_dump_json() if record.summary else None,
+                    json.dumps(
+                        [artifact.model_dump() for artifact in record.artifacts],
+                        ensure_ascii=False,
+                    ),
                 ),
             )
         return record

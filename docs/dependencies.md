@@ -14,9 +14,13 @@
 | onnx | 1.24.0 | Apache-2.0 | 保留 LICENSE/NOTICE，修改文件需说明 |
 | onnxruntime | 1.32.0 | MIT | 保留声明 |
 | numpy | 2.5.5 | BSD-3-Clause（并含 0BSD/MIT/Zlib/CC0 组件） | 保留声明，注意捆绑组件 |
+| torch | 2.16.0 | Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND BSD-3-Clause AND BSL-1.0 AND ISC AND MIT AND Zlib | 保留全部第三方许可文本；会带入 CUDA / NVIDIA 等传递依赖 |
+| safetensors | 0.8.0 | Apache-2.0 | 保留 LICENSE/NOTICE |
 
 开发/测试：`pytest 8.4.2`（MIT）、`httpx 0.29.0`（BSD-3-Clause）。
-`uv.lock` 锁定 38 个包（含传递依赖）。
+`uv.lock` 锁定 68 个包（含 torch 的 CUDA / NVIDIA 传递依赖；macOS 不会安装 GPU 轮子）。
+PyTorch 的上游 wheel 内含多个第三方组件，许可表达见上表；公网部署前请复核实际安装轮子的
+`dist-info`，以及 Intel MKL / NVIDIA cuDNN 等传递组件的单独许可证是否适合使用场景。
 
 ## 前端运行时（Node）
 

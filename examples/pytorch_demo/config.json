@@ -1,0 +1,5 @@
+{
+  "vocab_size": 32,
+  "d_model": 16,
+  "hidden_dim": 32
+}

@@ -1,4 +1,4 @@
-# ModelView Studio 架构（V0.1）
+# ModelView Studio 架构（V0.1 / V0.2）
 
 ## 1. 一图看懂数据链路
 
@@ -85,6 +85,38 @@ POST /api/models/{id}/parse（202） ──► 后台任务 ModelService.parse_m
 本轮的关键取舍：**先确定简单、可验证的模式，再扩大格式支持**。推理模式有误判风险，
 所以 `metadata.evidence` 会保留识别依据，UI 将模块标为「结构推断」。
 
+### 3.1 PyTorch FX 与模块树（V0.2）
+
+上传入口 `POST /api/models/pytorch` 接收 `code`（`.py`，必需）与可选的 `config`（`.json`）、
+`weights`（`.safetensors` 或 weights-only `.pt`）。三者分别写入 `model_dir/model.py`、
+`config.json` 与 `weights.safetensors` / `weights.pt`；`ModelRecord.artifacts`（SQLite
+`artifacts_json`，旧数据目录会在初始化时补列迁移）保存角色、原始文件名与大小。
+
+`backend/parsers/pytorch_worker.py` 在独立子进程中导入上传代码（API 进程从不 import）；
+它读取 JSON 配置、用 `build_model(config)`（或唯一 `nn.Module` 子类）创建模型，并按需调用
+`example_inputs()` 做 `ShapeProp`。权重路径只接受
+`torch.load(..., weights_only=True)` 或 `safetensors.torch.load_file`，不接受任意 pickle 对象。
+
+`backend/parsers/pytorch_parser.py` 的流程：
+
+1. `torch.fx.Tracer(record_stack_traces=True).trace(model)` 得到真实计算图。
+   默认 Tracer 会内联自定义 `nn.Module`，因此 `nn_module_stack` 能把每个 FX 算子归到所属模块；
+   `named_modules()` 同时提供用户自定义容器（如 `EncoderBlock → MiniAttention`）的完整层级。
+2. 自定义 / 容器模块成为 `kind=module` 节点；被 FX 叶子化调用的 `torch.nn` 层是 `kind=op` 节点；
+   placeholder / output 成为 `io` 节点；`call_function` / `call_method` 成为独立 op 节点，
+   parent 由 `nn_module_stack` 决定。每个节点带 `metadata.order_index`，排序与 ONNX 的
+   `onnx_index` 共用同一排序入口。
+3. FX 节点的 `stack_trace` 取**最内层**属于上传文件的帧，生成
+   `node.source = {file, line, symbol, kind}`。容器类节点则回退到类定义的行号。
+   `GET /api/models/{id}/source` 只在点击「源码」页签时读取 `model.py`，界面高亮该行。
+4. 节点输入输出 Shape / dtype 来自 `ShapeProp(example_inputs)` 的 `tensor_meta`，
+   标为 `inferred`；没给 `example_inputs` 时保持 unknown。参数按 `named_parameters()` 归属，
+   模块参数聚合所有后代且使用 `requires_grad` 计算可训练数（不重复统计）。
+5. 动态控制流使 FX 符号化失败时，`trace_status` 变为 `tree_fallback`，仍返回 `named_modules()`
+   的模块树、参数与输入签名，不伪造边，并写入 `DYNAMIC_CONTROL_FLOW` / `FX_TRACE_FAILED`。
+   未能分类的 FX 算子保留原始节点、标 `category=other`，写 `UNSUPPORTED_FX_OP` warning。
+   两类 warning 都在 `ModelIR.metadata.warnings` 与界面中可见。
+
 ## 4. 解析隔离与状态机
 
 - `ModelService` 使用 SQLite 维护 `uploaded → parsing → parsed | failed`。
@@ -93,9 +125,14 @@ POST /api/models/{id}/parse（202） ──► 后台任务 ModelService.parse_m
   干净的最小环境变量、30 秒默认超时、20,000 节点上限、独立结果文件。
   worker 崩溃/超时/无效 ONNX 会变成结构化错误，不会拖垮 API 进程。
 - 上传先写临时文件再原子改名；删除先删记录再删模型目录；解析结果先写临时文件再 `os.replace`。
-- **安全边界（必须如实说明）**：子进程 + 超时并不是完整的系统级沙箱。V0.1 只面向本机可信开发环境；
-  不要直接暴露公网。公网部署应额外使用容器隔离、无网络、只读文件系统、seccomp/最小权限。
-  V0.1 绝不执行上传的 Python 代码，也不接收 PyTorch 序列化对象。
+- PyTorch 代码由 `backend.parsers.pytorch_runner.parse_pytorch_isolated` 在新的
+  `pytorch_worker` 子进程中导入执行：干净环境、单线程、隐藏 CUDA、独立结果文件、超时。
+  **API 进程从不 import 上传代码或反序列化它**；`.pt` 仅 `weights_only=True`，
+  Safetensors 只读张量；只上传权重时 API 返回 `422 ARCHITECTURE_REQUIRED`。
+- **安全边界（必须如实说明）**：子进程 + 超时并不是完整的系统级沙箱。PyTorch 模型代码本身
+  仍是在子进程里执行的不可信 Python；项目只面向本机可信开发环境，不要直接暴露公网。
+  公网部署应额外使用容器隔离、无网络、只读文件系统、seccomp/最小权限与资源配额。
+  ONNX 仍是数据文件路径，不会执行上传的 Python 代码。
 
 ## 5. 前端可见图算法
 
@@ -144,8 +181,9 @@ POST /api/models/{id}/parse（202） ──► 后台任务 ModelService.parse_m
 
 ## 6. HTTP API 与持久化
 
-- 元数据：`data/modelview.sqlite3`（WAL，表 `models`）。
-- 每个模型：`data/models/<model_id>/model.onnx` 与 `ir.json`。
+- 元数据：`data/modelview.sqlite3`（WAL，表 `models`，含 `artifacts_json` 文件清单）。
+- 每个模型：`data/models/<model_id>/model.onnx` 或 PyTorch 的 `model.py` + `config.json` +
+  `weights.safetensors` / `weights.pt`，以及 `ir.json`。
 - 错误响应固定为 `{error: {code, message}, request_id}`；`X-Request-ID` 透传或生成，
   请求日志以同一 rid 记录状态、耗时和路径。
 - 上传验证文件名后缀、空文件、最大字节数；worker 对无效 ONNX、超时、过大模型返回明确错误码。

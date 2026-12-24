@@ -96,6 +96,14 @@ export interface ParseError {
   message: string;
 }
 
+export type ModelArtifactRole = 'model' | 'code' | 'config' | 'weights';
+
+export interface ModelArtifact {
+  role: ModelArtifactRole;
+  filename: string;
+  size: number;
+}
+
 export interface ModelRecord {
   id: string;
   name: string;
@@ -109,9 +117,16 @@ export interface ModelRecord {
   parse_status: ParseStatus;
   parse_error: ParseError | null;
   summary: ModelSummary | null;
+  artifacts?: ModelArtifact[];
 }
 
 export interface ModelListResponse {
   items: ModelRecord[];
   total: number;
+}
+
+export interface SourceFile {
+  path: string;
+  language: string;
+  content: string;
 }

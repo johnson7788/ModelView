@@ -1,10 +1,11 @@
 import { ArrowRight, Box, ChevronRight, Info, X } from 'lucide-react';
 import { useMemo, useState, type CSSProperties } from 'react';
 
+import { getModelSource, toErrorMessage } from '../lib/api';
 import { categoryMeta } from '../lib/category';
 import { formatCompactNumber, formatInteger, formatShape, formatTensor } from '../lib/format';
 import { indexNodes } from '../lib/graph';
-import type { ModelIR, ModelNode, ParameterInfo, TensorSpec } from '../types/model';
+import type { ModelIR, ModelNode, ParameterInfo, SourceFile, TensorSpec } from '../types/model';
 
 interface NodeInspectorProps {
   ir: ModelIR;
@@ -154,6 +155,9 @@ function WeightRows({
 
 export function NodeInspector({ ir, node, onSelect, onClose }: NodeInspectorProps) {
   const [tab, setTab] = useState<DetailTab>('overview');
+  const [sourceFiles, setSourceFiles] = useState<SourceFile[] | null>(null);
+  const [sourceLoading, setSourceLoading] = useState(false);
+  const [sourceError, setSourceError] = useState<string | null>(null);
   const byId = useMemo(() => indexNodes(ir), [ir]);
   const parameters = useMemo(
     () => new Map(ir.parameters.map((parameter) => [parameter.name, parameter])),
@@ -194,6 +198,35 @@ export function NodeInspector({ ir, node, onSelect, onClose }: NodeInspectorProp
   const attributes = Object.entries(node.attributes);
   const parameterTotal = node.parameters?.total ?? 0;
   const evidence = typeof node.metadata.evidence === 'string' ? node.metadata.evidence : null;
+  const nodeSource =
+    node.source && typeof node.source === 'object'
+      ? (node.source as { file?: unknown; line?: unknown; symbol?: unknown })
+      : null;
+  const sourceFile = nodeSource
+    ? (sourceFiles?.find((file) => file.path === nodeSource.file) ?? sourceFiles?.[0])
+    : undefined;
+  const sourceLine =
+    typeof nodeSource?.line === 'number' && Number.isFinite(nodeSource.line)
+      ? nodeSource.line
+      : null;
+
+  async function loadSource() {
+    if (sourceLoading || sourceFiles !== null) return;
+    setSourceLoading(true);
+    setSourceError(null);
+    try {
+      setSourceFiles((await getModelSource(ir.model_id)).files);
+    } catch (error) {
+      setSourceError(toErrorMessage(error));
+    } finally {
+      setSourceLoading(false);
+    }
+  }
+
+  function selectTab(nextTab: DetailTab) {
+    setTab(nextTab);
+    if (nextTab === 'source' && ir.framework === 'pytorch') void loadSource();
+  }
 
   return (
     <aside
@@ -240,7 +273,7 @@ export function NodeInspector({ ir, node, onSelect, onClose }: NodeInspectorProp
               role="tab"
               aria-selected={tab === item.id}
               className={tab === item.id ? 'is-active' : ''}
-              onClick={() => setTab(item.id)}
+              onClick={() => selectTab(item.id)}
             >
               {item.label}
             </button>
@@ -266,7 +299,7 @@ export function NodeInspector({ ir, node, onSelect, onClose }: NodeInspectorProp
               </div>
               <div>
                 <dt>计算量</dt>
-                <dd className="detail-pending" title="V0.1 尚未进行 FLOPs 估算">
+                <dd className="detail-pending" title="尚未进行 FLOPs 估算">
                   —
                 </dd>
               </div>
@@ -355,15 +388,62 @@ export function NodeInspector({ ir, node, onSelect, onClose }: NodeInspectorProp
 
         {tab === 'source' && (
           <div className="detail-tab-body">
-            <div className="detail-placeholder">
-              <strong>暂无源码映射</strong>
-              <p>
-                ONNX 文件没有 Python 源码位置。V0.1 保留节点 ID 与算子属性，PyTorch
-                模块路径与源码映射在 V0.2 提供。
-              </p>
-              <code>node.id = {node.id}</code>
-              <code>node.op_type = {node.op_type}</code>
-            </div>
+            {ir.framework === 'pytorch' ? (
+              sourceLoading && !sourceFile ? (
+                <div className="detail-placeholder" role="status">
+                  <strong>正在读取 model.py…</strong>
+                  <p>源码只在查看时读取，不参与结构解析。</p>
+                </div>
+              ) : sourceError ? (
+                <div className="detail-placeholder" role="alert">
+                  <strong>源码读取失败</strong>
+                  <p>{sourceError}</p>
+                </div>
+              ) : sourceFile ? (
+                <>
+                  <div className="detail-source-meta">
+                    <div>
+                      <strong>{sourceFile.path}</strong>
+                      <span>
+                        {typeof nodeSource?.symbol === 'string' ? nodeSource.symbol : node.op_type}
+                        {sourceLine ? ` · 第 ${sourceLine} 行` : ' · 类定义'}
+                      </span>
+                    </div>
+                    {typeof node.metadata.pytorch_module_path === 'string' && (
+                      <code>{node.metadata.pytorch_module_path}</code>
+                    )}
+                  </div>
+                  <div className="detail-source-code" role="region" aria-label="模型源码">
+                    {sourceFile.content.split('\n').map((line, index) => (
+                      <div
+                        key={index}
+                        className={`detail-source-line ${index + 1 === sourceLine ? 'is-highlight' : ''}`}
+                        aria-current={index + 1 === sourceLine ? 'true' : undefined}
+                      >
+                        <span className="detail-source-line__no">{index + 1}</span>
+                        <code>{line || ' '}</code>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <div className="detail-placeholder">
+                  <strong>这个节点没有源码位置</strong>
+                  <p>FX placeholder / output 是计算图边界，不是用户模型代码中的一次算子调用。</p>
+                  <code>node.id = {node.id}</code>
+                </div>
+              )
+            ) : (
+              <div className="detail-placeholder">
+                <strong>暂无源码映射</strong>
+                <p>
+                  ONNX 文件没有 Python 源码位置。ONNX 模型保留节点 ID 与算子属性；PyTorch
+                  模型可在这里查看对应 forward 调用行。
+                </p>
+                <code>node.id = {node.id}</code>
+                <code>node.op_type = {node.op_type}</code>
+              </div>
+            )}
           </div>
         )}
 

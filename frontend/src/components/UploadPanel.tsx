@@ -36,7 +36,7 @@ export function UploadPanel({ state, onUpload }: UploadPanelProps) {
   function chooseFile(next: File | null) {
     if (!next) return;
     if (!next.name.toLowerCase().endsWith('.onnx')) {
-      setLocalError('V0.1 只接受 .onnx 文件，请选择正确的模型格式。');
+      setLocalError('ONNX 导入只接受 .onnx 文件；PyTorch 请切换到 PyTorch / Safetensors 页签。');
       return;
     }
     if (next.size === 0) {

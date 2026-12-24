@@ -1,25 +1,35 @@
 # ModelView Studio
 
-**AI 模型结构可视化与交互分析平台 · V0.1**
+**AI 模型结构可视化与交互分析平台 · V0.1 / V0.2**
 
-把一次真实的 ONNX 解析变成可查询、可拆解、可定位的霓虹结构工作台：从输入张量到预测头，
+把一次真实的 ONNX 或 PyTorch 解析变成可查询、可拆解、可定位的霓虹结构工作台：从输入张量到预测头，
 每一层都来自文件里的节点与连接，而不是手绘的示意图。界面按提供的
 「霓虹模型可视化工作台」参考图重做。
 
 ![模型工作区：Transformer 结构概览](docs/model-workspace.png)
 
-> 当前版本聚焦 [todo.md](todo.md) 的 **V0.1**：ONNX → Model IR → 可交互 2D 图。
+> 当前完成 [todo.md](todo.md) 的 **V0.1 全部任务 + V0.2 的 7 项 PyTorch 导入任务**（31 / 70，44.3%）。
 > 「3D 结构」是结构驱动的霓虹空间概览；Three.js 独立 3D 布局、真实前向回放、模型对比与
 > 分析报告仍属于后续版本。界面中标注「示例」「结构演示」的模块不冒充真实计算结果。
 
+![PyTorch FX 工作区：真实模块树与源码行号](docs/model-workspace-pytorch.png)
+
 ## 已实现的能力
 
-- **模型库**：拖拽或选择 `.onnx` 文件，填写名称和版本；实时展示上传、解析、成功、失败状态。
+- **模型库**：拖拽或选择 `.onnx` 文件，或切到 PyTorch 页签导入 `.py` 代码、`.json` 配置与
+  `.safetensors` / weights-only `.pt` 权重；实时展示上传、解析、成功、失败状态。
 - **霓虹工作台**：参考图式的顶部导航、模型库 / 模型信息 / 结构树三栏、3D 结构舞台、
   模块详情、执行流程动画与参数分布统计。
 - **3D 结构概览**：从 IR 的 Transformer Block、Attention 与 FFN 层级绘制青/紫霓虹叠层，
   点击可查看模块，支持切换视角、重置与全屏；它不是 V0.3 的 Three.js 真实空间探索。
-- **可信的解析链路**：ONNX 在独立子进程中解析，带超时、节点数上限与统一的错误码。
+- **可信的解析链路**：ONNX 在独立子进程中解析；上传的 Python 只在专门的 worker 子进程导入，
+  API 进程从不执行它，`.pt` 仅经 `torch.load(weights_only=True)` 读取 state_dict。
+- **PyTorch FX + 模块树**：从 `named_modules()` 保留自定义模块层级，用 FX 节点连接数据流，
+  并附上 `model.py` 的 forward 调用行号；19 算子 / 3 模块 / 24 边 / 3,312 参数的示例可复验。
+- **缺失信息显式回退**：FX 遇到动态控制流会写 `DYNAMIC_CONTROL_FLOW` 警告并降级为模块树；
+  未识别的 FX 算子保留为 `other` 并标 `UNSUPPORTED_FX_OP`，不伪造完整图。
+- **源码联动与版本切换**：模块树 → 画布 → 模块详情保持联动；「源码」页签高亮 `model.py`
+  对应行，同名模型的版本下拉可以按版本打开记录；代码 / 配置 / 权重作为独立 artifacts 管理。
 - **统一 Model IR**：节点、边、嵌套模块、张量签名、参数列表与静态属性分开建模；输入输出 ID 可追溯到 ONNX 原图。
 - **2D 结构探索**：React Flow 画布、按类别着色、缩放平移、MiniMap、自动 DAG 布局和节点拖动。
 - **模块拆解**：从 `MatMul → Softmax → MatMul` 结构推断 Attention，从 `Linear → Activation → Linear`
@@ -35,6 +45,8 @@
 ![节点检查器：搜索 Softmax，自动展开所在模块并查看真实维度](docs/softmax-inspector.png)
 
 ![2D 结构图：触发搜索后聚焦 Attention 内部 Softmax](docs/model-workspace-2d.png)
+
+![PyTorch 源码映射：encoder.attention.q_proj 对应 model.py 第 19 行](docs/pytorch-source-map.png)
 
 ## 快速开始
 
@@ -85,18 +97,42 @@ pnpm exec vite --host 127.0.0.1 --port 5174 --strictPort
 Transformer，包含 36 个 ONNX 算子、45 条边、6 个推断模块（其中 2 个 Attention、
 2 个 FFN、2 个 Transformer block）以及 40,514 个权重参数。它是结构样例，不是训练过的模型。
 
+### 4. 用 PyTorch 示例验证（V0.2）
+
+模型库切到 **PyTorch / Safetensors**，选择
+[examples/pytorch_demo/model.py](examples/pytorch_demo/model.py)、
+[config.json](examples/pytorch_demo/config.json) 和
+[weights.safetensors](examples/pytorch_demo/weights.safetensors)，名称可填 `TinyTextModel Demo`。
+解析完成后点击「打开结构」：
+
+1. 默认选中 `encoder.attention`，左侧模块树保留 `encoder → attention → q_proj` 等别名层级；
+   底部流程与统计由同一份 IR 推导。
+2. 点「源码」查看 `model.py` 中 `class MiniAttention` 的定义；展开 `encoder.attention`
+   并选择 `q_proj`，源码高亮第 19 行的 forward 调用，切到 2D 图仍保持选中。
+3. 同一名称的两个版本可通过「模型信息 → 版本」下拉选择；每个版本是独立 model id。
+4. 只选择权重时会看到「请补充模型代码 .py（可选 config.json）」的提示；
+   直接调用 API 返回 `422 ARCHITECTURE_REQUIRED`。
+5. 示例期望 IR：19 个算子、3 个模块、24 条边、3,312 个参数、输入 `[2, 8]`、输出 `[2, 8, 32]`。
+   `weights.safetensors` 是随机初始化的权重，用于验证加载链路，不代表训练效果。
+   需要重新生成时运行 `python examples/pytorch_demo/make_weights.py`。
+
+`uv sync` 会安装 PyTorch 与 Safetensors（当前锁定 torch 2.16.0 / safetensors 0.8.0）。
+
 ## 工程结构
 
 ```text
 .
 ├── backend/
-│   ├── api/routes.py          # /api/models、/parse、/ir、删除
+│   ├── api/routes.py          # /api/models、/pytorch、/parse、/ir、/source、删除
 │   ├── core/                  # 配置、错误协议、日志
 │   ├── schemas/model_ir.py    # 前后端共用的 Model IR
 │   ├── parsers/
 │   │   ├── onnx_parser.py     # ONNX → IR；Attention / FFN / Block 结构推断
+│   │   ├── pytorch_parser.py  # FX + 模块树 + 源码/参数；失败回退与 warnings
+│   │   ├── pytorch_worker.py  # PyTorch 代码只在此子进程导入、运行与加载权重
+│   │   ├── pytorch_runner.py  # PyTorch 超时、隔离环境与子进程管理
 │   │   ├── onnx_worker.py     # 子进程入口
-│   │   └── runner.py          # 超时与子进程管理
+│   │   └── runner.py          # ONNX 超时与子进程管理
 │   ├── repository.py          # SQLite 元数据与解析状态
 │   ├── service.py             # 上传存储、解析状态机、清理
 │   └── main.py                # FastAPI 应用工厂
@@ -109,6 +145,7 @@ Transformer，包含 36 个 ONNX 算子、45 条边、6 个推断模块（其中
 │   ├── src/stores/            # Zustand 工作区状态
 │   └── src/types/model.ts     # Model IR 的 TypeScript 映射
 ├── examples/transformer/      # 可复现的示例 ONNX 与生成脚本
+├── examples/pytorch_demo/     # V0.2 示例：model.py、config.json、weights.safetensors
 ├── tests/                     # API 与解析器测试
 ├── docs/                      # 架构、依赖许可证、截图
 └── todo.md                    # 开发清单与当前完成百分比
@@ -121,9 +158,11 @@ Transformer，包含 36 个 ONNX 算子、45 条边、6 个推断模块（其中
 | `GET` | `/api/health` | 健康检查 |
 | `GET` | `/api/models` | 模型记录列表 |
 | `POST` | `/api/models` | `multipart/form-data` 上传 `.onnx`（`file`、可选 `name`、`version`） |
+| `POST` | `/api/models/pytorch` | 上传 `code`（`.py`，必需）+ 可选 `config`（`.json`）与 `weights`（`.safetensors` / weights-only `.pt`） |
 | `GET` | `/api/models/{id}` | 单条记录与解析状态 |
 | `POST` | `/api/models/{id}/parse` | 排队解析（`202`，后台执行） |
 | `GET` | `/api/models/{id}/ir` | 获取 Model IR；未就绪/失败时返回 `409` 和稳定错误码 |
+| `GET` | `/api/models/{id}/source` | 读取上传的 `model.py` 源码；ONNX 返回 404 `SOURCE_NOT_AVAILABLE` |
 | `DELETE` | `/api/models/{id}` | 删除记录、模型文件与 IR 缓存 |
 
 错误统一为 `{"error": {"code": "...", "message": "..."}, "request_id": "..."}`；
@@ -144,14 +183,16 @@ pnpm format:check
 pnpm build
 ```
 
-浏览器端到端冒烟脚本位于 [tests/e2e/smoke.cjs](tests/e2e/smoke.cjs)。它需要本机已安装
-Playwright 和 Chromium；例如：
+浏览器端到端冒烟脚本位于 [tests/e2e/smoke.cjs](tests/e2e/smoke.cjs)（ONNX 全链路）与
+[tests/e2e/pytorch.cjs](tests/e2e/pytorch.cjs)（PyTorch 代码/配置/Safetensors、源码行号、
+版本切换与仅权重提示）。它们需要本机已安装 Playwright 和 Chromium；例如：
 
 ```bash
 MODELVIEW_BASE_URL=http://127.0.0.1:5173 \
 MODELVIEW_API_URL=http://127.0.0.1:8000 \
 PLAYWRIGHT_PATH="$HOME/.npm-global/lib/node_modules/playwright" \
 node tests/e2e/smoke.cjs
+node tests/e2e/pytorch.cjs
 ```
 
 ## 配置
@@ -159,7 +200,7 @@ node tests/e2e/smoke.cjs
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `MODELVIEW_DATA_DIR` | `backend/data` | SQLite、模型文件与 IR 的存储目录 |
-| `MODELVIEW_MAX_UPLOAD_BYTES` | `134217728`（128 MB） | 单文件上传上限 |
+| `MODELVIEW_MAX_UPLOAD_BYTES` | `134217728`（128 MB） | 单个模型（ONNX 文件或 PyTorch 代码+配置+权重）的总上传上限 |
 | `MODELVIEW_PARSE_TIMEOUT_SECONDS` | `30` | 解析子进程超时时间（秒） |
 | `MODELVIEW_LOG_LEVEL` | `INFO` | 后端日志级别 |
 | `VITE_API_BASE` | 空（使用同源 `/api`） | 前后端分开部署时的 API 基础 URL |
@@ -169,14 +210,19 @@ node tests/e2e/smoke.cjs
 - 详细架构见 [docs/architecture.md](docs/architecture.md)：Model IR、解析状态机、模块推断、
   嵌套展开的可见图算法和安全边界。
 - 版本、许可证与商用限制见 [docs/dependencies.md](docs/dependencies.md)。
-- V0.1 **不执行**上传的模型或 Python 代码，也不做 PyTorch/TorchScript 反序列化。
-  ONNX 解析在独立子进程中完成，但这只是进程隔离与超时的第一层防护，**不是**面向公网服务的安全沙箱；
-  公网部署应放入容器/无网络、只读文件系统的操作系统沙箱。
+- ONNX 是数据文件，只在独立 `onnx_worker` 中解析；PyTorch 的 `.py` 只在独立 `pytorch_worker`
+  子进程里导入和执行，API 进程从不 `import` 上传代码。`.pt` 只经 `torch.load(weights_only=True)`
+  读取 state_dict，Safetensors 只读张量，不反序列化任意 Python 对象。
+  子进程隔离与超时只是第一层防护，**不是**面向公网服务的安全沙箱；公网部署应放入容器/无网络、
+  只读文件系统的操作系统沙箱。
 - 子图识别是结构推断，会明确标记 `inferred`，不声称能还原训练时的 Python 源码语义。
   `trainable` 在 ONNX 中无法可靠判断，检查器如实显示不可用。
 - 真实前向 Trace、真实 Attention 权重热力图、Three.js 3D 空间布局、模型对比与导出尚未实现，见
-  [todo.md](todo.md) 的 V0.2+ 任务。界面中的「注意力权重（示例）」是固定的示例数据，
+  [todo.md](todo.md) 的 V0.3+ 任务。界面中的「注意力权重（示例）」是固定的示例数据，
   「执行流程动画」是标注了「结构演示」的结构序列，二者都不是真实推理结果。
+- PyTorch FX 使用示例输入（`example_inputs()`）时的 Shape 是静态推断出来的，不是 Hooks 采集的
+  运行结果；未提供示例输入时维度显示未知。FX 无法跟踪动态控制流时只保留 `named_modules()`
+  的模块树，不伪造边。
 - 视觉装饰全部由 CSS 与内联 SVG 绘制，未引入额外图片素材或图像生成产物；参考图只用于版式还原。
 
 ## 第三方与许可证提示

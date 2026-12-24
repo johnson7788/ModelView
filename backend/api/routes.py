@@ -4,7 +4,12 @@ from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, File, Form, Request, Response, UploadFile
 
-from backend.schemas.api import HealthResponse, ModelListResponse, ModelRecord
+from backend.schemas.api import (
+    HealthResponse,
+    ModelListResponse,
+    ModelRecord,
+    ModelSourceResponse,
+)
 from backend.schemas.model_ir import ModelIR
 from backend.service import ModelService
 
@@ -37,6 +42,18 @@ async def upload_model(
     return await _service(request).save_upload(file, name, version)
 
 
+@router.post("/models/pytorch", response_model=ModelRecord, status_code=201)
+async def upload_pytorch_model(
+    request: Request,
+    code: Annotated[UploadFile | None, File(description="PyTorch model definition .py")] = None,
+    config: Annotated[UploadFile | None, File(description="Optional JSON config")] = None,
+    weights: Annotated[UploadFile | None, File(description="Optional .safetensors or weights_only .pt")] = None,
+    name: Annotated[str | None, Form()] = None,
+    version: Annotated[str | None, Form()] = None,
+) -> ModelRecord:
+    return await _service(request).save_pytorch_upload(code, config, weights, name, version)
+
+
 @router.get("/models/{model_id}", response_model=ModelRecord)
 async def get_model(model_id: str, request: Request) -> ModelRecord:
     return _service(request).get_model_or_404(model_id)
@@ -58,6 +75,11 @@ async def parse_model(
 @router.get("/models/{model_id}/ir", response_model=ModelIR)
 async def get_model_ir(model_id: str, request: Request) -> ModelIR:
     return _service(request).get_ir_or_409(model_id)
+
+
+@router.get("/models/{model_id}/source", response_model=ModelSourceResponse)
+async def get_model_source(model_id: str, request: Request) -> ModelSourceResponse:
+    return ModelSourceResponse.model_validate(_service(request).get_source_or_404(model_id))
 
 
 @router.delete("/models/{model_id}", status_code=204)

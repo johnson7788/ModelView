@@ -13,9 +13,10 @@ from fastapi import UploadFile
 
 from backend.core.config import Settings
 from backend.core.errors import ApiError, ParseFailure
+from backend.parsers.pytorch_runner import parse_pytorch_isolated
 from backend.parsers.runner import parse_onnx_isolated
 from backend.repository import ModelRepository, utc_now
-from backend.schemas.api import ModelRecord, ParseError, ParseStatus
+from backend.schemas.api import ModelArtifact, ModelRecord, ParseError, ParseStatus
 from backend.schemas.model_ir import ModelIR, ModelSummary
 
 
@@ -91,6 +92,11 @@ class ModelService:
                 created_at=now,
                 updated_at=now,
                 parse_status="uploaded",
+                artifacts=[
+                    ModelArtifact(
+                        role="model", filename=original_filename, size=size
+                    )
+                ],
             )
             try:
                 return self.repository.create(record)
@@ -107,6 +113,128 @@ class ModelService:
         finally:
             await upload.close()
 
+    async def save_pytorch_upload(
+        self,
+        code: UploadFile | None,
+        config: UploadFile | None,
+        weights: UploadFile | None,
+        name: str | None,
+        version: str | None,
+    ) -> ModelRecord:
+        """Store PyTorch code, config and weights separately and keep a manifest.
+
+        Uploaded Python is never imported in this API process. The parse step
+        starts a dedicated worker subprocess; weight files are only read with
+        ``weights_only=True`` or the tensor-only Safetensors reader.
+        """
+
+        uploads = [file for file in (code, config, weights) if file is not None]
+        try:
+            if code is None:
+                if weights is not None:
+                    raise ApiError(
+                        422,
+                        "ARCHITECTURE_REQUIRED",
+                        "只收到权重文件。请补充模型代码 .py（可选 config.json）后再上传；"
+                        "仅有权重无法确定网络架构。",
+                    )
+                if config is not None:
+                    raise ApiError(422, "CODE_REQUIRED", "请同时提供 .py 模型代码文件。")
+                raise ApiError(400, "EMPTY_UPLOAD", "没有收到模型文件。")
+
+            code_name = Path(code.filename or "model.py").name[:255]
+            if Path(code_name).suffix.lower() != ".py":
+                raise ApiError(400, "UNSUPPORTED_CODE_FORMAT", "模型代码必须是 .py 文件。")
+            config_name = Path(config.filename or "config.json").name[:255] if config else None
+            if config_name is not None and Path(config_name).suffix.lower() != ".json":
+                raise ApiError(400, "UNSUPPORTED_CONFIG_FORMAT", "配置文件必须是 .json 文件。")
+            weights_name = Path(weights.filename or "").name[:255] if weights else None
+            weights_ext = Path(weights_name).suffix.lower() if weights_name else ""
+            if weights_name is not None and weights_ext not in {".safetensors", ".pt"}:
+                raise ApiError(
+                    400, "UNSUPPORTED_WEIGHTS_FORMAT", "权重仅支持 .safetensors 或 .pt。"
+                )
+
+            display_name = _clean_text(name, Path(code_name).stem or "未命名模型", 120)
+            display_version = _clean_text(version, "v1", 40)
+            model_id = uuid.uuid4().hex[:12]
+            model_dir = self.settings.model_dir(model_id)
+            model_dir.mkdir(parents=True, exist_ok=False)
+            artifacts: list[ModelArtifact] = []
+            total_size = 0
+            stored_paths: list[Path] = []
+            try:
+                code_size = await self._write_upload(code, model_dir / "model.py", 0)
+                total_size += code_size
+                stored_paths.append(model_dir / "model.py")
+                artifacts.append(ModelArtifact(role="code", filename=code_name, size=code_size))
+                if config is not None:
+                    config_size = await self._write_upload(config, model_dir / "config.json", total_size)
+                    total_size += config_size
+                    stored_paths.append(model_dir / "config.json")
+                    artifacts.append(
+                        ModelArtifact(role="config", filename=config_name or "config.json", size=config_size)
+                    )
+                if weights is not None:
+                    weights_stored = (
+                        "weights.safetensors" if weights_ext == ".safetensors" else "weights.pt"
+                    )
+                    weights_size = await self._write_upload(
+                        weights, model_dir / weights_stored, total_size
+                    )
+                    total_size += weights_size
+                    stored_paths.append(model_dir / weights_stored)
+                    artifacts.append(
+                        ModelArtifact(role="weights", filename=weights_name or weights_stored, size=weights_size)
+                    )
+                digest = hashlib.sha256()
+                for stored_path in stored_paths:
+                    with stored_path.open("rb") as handle:
+                        while hash_chunk := handle.read(1024 * 1024):
+                            digest.update(hash_chunk)
+                now = utc_now()
+                record = ModelRecord(
+                    id=model_id,
+                    name=display_name,
+                    version=display_version,
+                    format="pytorch",
+                    original_filename=code_name,
+                    file_size=total_size,
+                    sha256=digest.hexdigest(),
+                    created_at=now,
+                    updated_at=now,
+                    parse_status="uploaded",
+                    artifacts=artifacts,
+                )
+                try:
+                    return self.repository.create(record)
+                except Exception:
+                    shutil.rmtree(model_dir, ignore_errors=True)
+                    raise
+            except Exception:
+                if self.repository.get(model_id) is None:
+                    shutil.rmtree(model_dir, ignore_errors=True)
+                raise
+        finally:
+            for upload in uploads:
+                await upload.close()
+
+    async def _write_upload(self, upload: UploadFile, target: Path, already_written: int) -> int:
+        """Stream one upload while enforcing the shared per-model size budget."""
+        size = 0
+        with target.open("wb") as handle:
+            while chunk := await upload.read(1024 * 1024):
+                size += len(chunk)
+                if already_written + size > self.settings.max_upload_bytes:
+                    limit_mb = self.settings.max_upload_bytes // (1024 * 1024)
+                    raise ApiError(
+                        413, "FILE_TOO_LARGE", f"模型文件总大小超过上传大小上限（{limit_mb} MB）。"
+                    )
+                handle.write(chunk)
+        if size == 0:
+            raise ApiError(400, "EMPTY_FILE", "上传的文件为空。")
+        return size
+
     def mark_parsing(self, model_id: str) -> ModelRecord:
         record = self.get_model_or_404(model_id)
         if record.parse_status == "parsing":
@@ -122,19 +250,48 @@ class ModelService:
         record = self.repository.get(model_id)
         if record is None:
             return
-        model_path = self.settings.model_dir(model_id) / "model.onnx"
+        model_dir = self.settings.model_dir(model_id)
         logger.info("parse_start model_id=%s size=%s", model_id, record.file_size)
         try:
-            if not model_path.is_file():
-                raise ParseFailure("MODEL_FILE_MISSING", "模型文件已不存在，请重新上传。")
-            ir = parse_onnx_isolated(
-                model_path=model_path,
-                model_id=model_id,
-                name=record.name,
-                version=record.version,
-                max_nodes=self.settings.max_ir_nodes,
-                timeout_seconds=self.settings.parse_timeout_seconds,
-            )
+            if record.format == "pytorch":
+                code_path = model_dir / "model.py"
+                if not code_path.is_file():
+                    raise ParseFailure("MODEL_FILE_MISSING", "PyTorch 模型代码已不存在，请重新上传。")
+                config_path = model_dir / "config.json"
+                weights_path = next(
+                    (
+                        path
+                        for path in (model_dir / "weights.safetensors", model_dir / "weights.pt")
+                        if path.is_file()
+                    ),
+                    None,
+                )
+                code_artifact = next(
+                    (artifact for artifact in record.artifacts if artifact.role == "code"), None
+                )
+                ir = parse_pytorch_isolated(
+                    code_path=code_path,
+                    code_filename=code_artifact.filename if code_artifact else record.original_filename,
+                    config_path=config_path if config_path.is_file() else None,
+                    weights_path=weights_path,
+                    model_id=model_id,
+                    name=record.name,
+                    version=record.version,
+                    max_nodes=self.settings.max_ir_nodes,
+                    timeout_seconds=self.settings.parse_timeout_seconds,
+                )
+            else:
+                model_path = model_dir / "model.onnx"
+                if not model_path.is_file():
+                    raise ParseFailure("MODEL_FILE_MISSING", "模型文件已不存在，请重新上传。")
+                ir = parse_onnx_isolated(
+                    model_path=model_path,
+                    model_id=model_id,
+                    name=record.name,
+                    version=record.version,
+                    max_nodes=self.settings.max_ir_nodes,
+                    timeout_seconds=self.settings.parse_timeout_seconds,
+                )
         except ParseFailure as exc:
             logger.warning(
                 "parse_failed model_id=%s code=%s message=%s",
@@ -230,3 +387,29 @@ class ModelService:
                 raise ApiError(500, "INVALID_STORAGE_PATH", "模型存储路径异常，已拒绝删除。")
             self.repository.delete(model_id)
             shutil.rmtree(model_dir, ignore_errors=True)
+
+    def get_source_or_404(self, model_id: str) -> dict:
+        record = self.get_model_or_404(model_id)
+        code_artifact = next(
+            (artifact for artifact in record.artifacts if artifact.role == "code"), None
+        )
+        code_path = self.settings.model_dir(model_id) / "model.py"
+        if code_artifact is None or not code_path.is_file():
+            raise ApiError(
+                404,
+                "SOURCE_NOT_AVAILABLE",
+                "该模型没有可查看的源码映射（ONNX 模型不包含 Python 源码）。",
+            )
+        try:
+            content = code_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            raise ApiError(500, "SOURCE_READ_FAILED", "模型源码文件无法读取。")
+        return {
+            "files": [
+                {
+                    "path": code_artifact.filename,
+                    "language": "python",
+                    "content": content,
+                }
+            ]
+        }

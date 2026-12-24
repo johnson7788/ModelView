@@ -143,9 +143,18 @@ export function ModelLibraryPanel({ currentModelId }: { currentModelId: string }
 interface ModelInfoPanelProps {
   ir: ModelIR;
   onShowDetails: () => void;
+  versions?: ModelRecord[];
+  onVersionChange?: (modelId: string) => void;
+  artifacts?: ModelRecord['artifacts'];
 }
 
-export function ModelInfoPanel({ ir, onShowDetails }: ModelInfoPanelProps) {
+export function ModelInfoPanel({
+  ir,
+  onShowDetails,
+  versions = [],
+  onVersionChange,
+  artifacts = [],
+}: ModelInfoPanelProps) {
   const blockCount = ir.nodes.filter(
     (node) => node.kind === 'module' && node.category === 'block',
   ).length;
@@ -155,6 +164,11 @@ export function ModelInfoPanel({ ir, onShowDetails }: ModelInfoPanelProps) {
   const layerCount = blockCount || topModuleCount;
   const inputShape = ir.inputs[0];
   const outputShape = ir.outputs[0];
+  const bundleRoles = artifacts
+    .filter((artifact) => artifact.role !== 'model')
+    .map((artifact) =>
+      artifact.role === 'code' ? '代码' : artifact.role === 'config' ? '配置' : '权重',
+    );
 
   return (
     <section className="nv-panel model-info-panel" aria-labelledby="model-info-title">
@@ -164,12 +178,46 @@ export function ModelInfoPanel({ ir, onShowDetails }: ModelInfoPanelProps) {
       </header>
       <dl className="model-info-list">
         <div>
+          <dt>版本</dt>
+          <dd className="model-info-version">
+            {versions.length > 1 && onVersionChange ? (
+              <select
+                aria-label="切换模型版本"
+                value={ir.model_id}
+                onChange={(event) => onVersionChange(event.target.value)}
+              >
+                {versions.map((record) => (
+                  <option key={record.id} value={record.id}>
+                    {record.version}
+                    {record.parse_status === 'parsed' ? '' : ' · 待解析'}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              ir.version
+            )}
+          </dd>
+        </div>
+        <div>
           <dt>框架</dt>
           <dd className="model-info-framework">
             <i />
             {ir.framework.toUpperCase()}
           </dd>
         </div>
+        {bundleRoles.length > 0 && (
+          <div>
+            <dt>文件</dt>
+            <dd
+              className="model-info-files"
+              title={artifacts
+                .map((artifact) => `${artifact.role}: ${artifact.filename}`)
+                .join('\n')}
+            >
+              {bundleRoles.join(' · ')}
+            </dd>
+          </div>
+        )}
         <div>
           <dt>参数量</dt>
           <dd title={formatInteger(ir.summary.total_parameters)}>
@@ -182,7 +230,7 @@ export function ModelInfoPanel({ ir, onShowDetails }: ModelInfoPanelProps) {
         </div>
         <div>
           <dt>计算量</dt>
-          <dd className="model-info-pending" title="V0.1 尚未执行 FLOPs 估算">
+          <dd className="model-info-pending" title="尚未执行 FLOPs 估算">
             —
           </dd>
         </div>

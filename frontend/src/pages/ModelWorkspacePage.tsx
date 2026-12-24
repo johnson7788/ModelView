@@ -12,7 +12,7 @@ import {
   Workflow,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
 import { FlowAnimationPanel } from '../components/FlowAnimationPanel';
 import { GraphCanvas } from '../components/GraphCanvas';
@@ -21,7 +21,7 @@ import { ModelStatsPanel } from '../components/ModelStatsPanel';
 import { NodeInspector } from '../components/NodeInspector';
 import { StructureScene3D } from '../components/StructureScene3D';
 import { ModelInfoPanel, ModelLibraryPanel } from '../components/WorkspaceSidebar';
-import { getModel, getModelIR, parseModel, toErrorMessage } from '../lib/api';
+import { getModel, getModelIR, listModels, parseModel, toErrorMessage } from '../lib/api';
 import { formatBytes, shortHash } from '../lib/format';
 import { getAncestorIds, getExpansionToReveal, indexNodes } from '../lib/graph';
 import { defaultSelectionId } from '../lib/modelInsight';
@@ -139,7 +139,7 @@ interface WorkspaceExplorerProps {
   ir: ModelIR;
 }
 
-function WorkspaceExplorer({ ir }: WorkspaceExplorerProps) {
+function WorkspaceExplorer({ record, ir }: WorkspaceExplorerProps) {
   const selectedNodeId = useWorkspaceStore((state) => state.selectedNodeId);
   const expandedModules = useWorkspaceStore((state) => state.expandedModules);
   const selectNode = useWorkspaceStore((state) => state.selectNode);
@@ -152,7 +152,21 @@ function WorkspaceExplorer({ ir }: WorkspaceExplorerProps) {
     ir.nodes.some((node) => node.kind === 'module') ? '3d' : '2d',
   );
   const [focusRequest, setFocusRequest] = useState<{ nodeId: string; nonce: number } | null>(null);
+  const [versions, setVersions] = useState<ModelRecord[]>([]);
+  const navigate = useNavigate();
   const playback = useFlowPlayback(ir);
+
+  useEffect(() => {
+    let active = true;
+    void listModels()
+      .then((response) => {
+        if (active) setVersions(response.items.filter((item) => item.name === record.name));
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [record.name]);
 
   const selectedNode = useMemo(
     () => ir.nodes.find((node) => node.id === selectedNodeId) ?? null,
@@ -209,7 +223,13 @@ function WorkspaceExplorer({ ir }: WorkspaceExplorerProps) {
       <div className="nv-studio-layout">
         <aside className="nv-sidebar">
           <ModelLibraryPanel currentModelId={ir.model_id} />
-          <ModelInfoPanel ir={ir} onShowDetails={show2D} />
+          <ModelInfoPanel
+            ir={ir}
+            onShowDetails={show2D}
+            versions={versions}
+            onVersionChange={(nextId) => navigate(`/models/${nextId}`)}
+            artifacts={record.artifacts}
+          />
           <section className="nv-panel tree-panel" aria-label="结构分析">
             <div className="nv-tabs nv-tabs--sidebar" role="tablist" aria-label="结构分析视图">
               <button type="button" role="tab" aria-selected="true" className="is-active">

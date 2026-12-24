@@ -1,4 +1,4 @@
-import type { ModelIR, ModelListResponse, ModelRecord } from '../types/model';
+import type { ModelIR, ModelListResponse, ModelRecord, SourceFile } from '../types/model';
 
 const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? '';
 
@@ -59,6 +59,26 @@ export async function uploadModel(file: File, name: string, version: string): Pr
   if (name.trim()) body.append('name', name.trim());
   if (version.trim()) body.append('version', version.trim());
   return request<ModelRecord>('/api/models', { method: 'POST', body });
+}
+
+export async function uploadPytorchModel(
+  code: File,
+  name: string,
+  version: string,
+  config: File | null,
+  weights: File | null,
+): Promise<ModelRecord> {
+  const body = new FormData();
+  body.append('code', code, code.name);
+  if (config) body.append('config', config, config.name);
+  if (weights) body.append('weights', weights, weights.name);
+  if (name.trim()) body.append('name', name.trim());
+  if (version.trim()) body.append('version', version.trim());
+  return request<ModelRecord>('/api/models/pytorch', { method: 'POST', body });
+}
+
+export function getModelSource(modelId: string): Promise<{ files: SourceFile[] }> {
+  return request<{ files: SourceFile[] }>(`/api/models/${encodeURIComponent(modelId)}/source`);
 }
 
 export function parseModel(modelId: string): Promise<ModelRecord> {
