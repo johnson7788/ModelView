@@ -293,49 +293,50 @@ V0.3 另行加入 Three.js（`three@0.162`）用于交互式 3D 场景。
   调用 `fitView`，让当前可见节点重新适配放大的视口，退出后恢复原画幅。原先带 `Maximize2`
   图标却只做 `fitView` 的按钮已改为「适应画布」并使用 `Scan` 图标，避免被误认为全屏。
 
-### 5.2 Three.js 3D 结构探索（V0.3）
+### 5.2 Three.js 3D 探索（阶段体积 / Explode / Tensor / Branch / Trace）
 
 纯函数布局 [frontend/src/lib/modelScene3D.ts](../frontend/src/lib/modelScene3D.ts) 与
 [`ThreeStructureScene.tsx`](../frontend/src/components/ThreeStructureScene.tsx) 共用同一份
-Model IR、`getVisibleNodeIds` 和 `buildVisibleEdges` —— 2D 与 3D 的可见性规则完全一致。
+Model IR。**主视觉是阶段体积块，不再是 17 个小算子节点沿直线摆放**：
 
-- **分层架构布局**：对可见图做最长路径分层，x 轴 = 拓扑层 × `layerSpacing`；y 轴 = 节点
-  到顶层根的祖先链深度 × `4.2`（子节点向下分层），同一层的兄弟再沿 y 分开；z 轴 = 顶层
-  节点的阶段带。顶层相邻同名同 op_type 的模块合成一个阶段（如 `Transformer block ×2`），
-  并在 3D 中画地板与 stage label（单根阶段不重复文字）。`sceneNodeSize` 用
-  `1 + min(0.75, log10(params+1) × 0.1)` 按参数量对数放大体块。x 轴层间距可在 3–9 间调整；
-  无边的 module-tree fallback 按层级深度分层而不会堆叠；`hiddenRootIds` 删除整个顶层子树。
-- **3D 视图控制栏（3D Explorer）**：五个模式都消费同一个 ModelIR，不是五份数据——
-  `architecture`（上述分层）、`explode`（`layoutExplodedModule`：只取选中模块的直接
-  子节点与直接边，按执行顺序排成半径递增的 3D 环，中心拆解环标记目标）、`tensor`
-  （`layoutTensorScene3D`：输出张量后三维映射为宽=序列、高=特征、深=批，取对数缩放；
-  选中节点的 shape/dtype 与最近 Trace 的 mean/std/min/max 显示在 Tensor 卡片）、
-  `branch`（`layoutBranchScene3D`：≤500 节点时用全展开 leaves，X=rank，Z=lane×3.4；
-  分叉分配给后继不同 lane，单路径继承、汇合取均值；分叉点标签金色标出）、
-  `execution`（列 `GET /traces` 最新真实 Trace 后按 sequence 高亮可见代表节点，底部
-  step / play / pause / range；没有 Trace 或 ONNX 只看静态结构）。`depthCount`、`stages`、
-  `branchPointCount` 等属 `layoutModelScene3D.ts` 的纯函数输出，详见
-  [scene3d-explorer.md](scene3d-explorer.md)。控制栏还有共用的「整体布局 / 展开全部 /
-  折叠全部 / 隐藏连接 / 显示维度 / 显示参数 / 重置视角」；「显示维度 / 参数」把真实
-  shape 与参数量写进 CSS2D label。
-- **相机与画幅**：`PerspectiveCamera(42°)` 初始位置通过投影八个 AABB 角点、迭代居中并
-  缩放距离，使当前全部节点落入 NDC [-0.9, 0.9] 并留出边距。`ResizeObserver` 更新渲染器与相机
-  aspect；只有布局（展开/显隐/层距）变化或点击「重置视角」才重新 fit，选中/样式变化保留视角。
-  `OrbitControls` 提供拖动旋转、滚轮缩放、右键平移；`maxDistance=170`、阻尼与触控旋转均开启。
-- **几何与连接**：每个可见节点是分类色的 `MeshStandardMaterial` 3D 盒 + `EdgesGeometry` 轮廓；
-  选中有更亮的描边与内扩 1.075× 的 halo。节点间用 `CatmullRomCurve3` 曲线连接，末端是
-  `ConeGeometry` 箭头；布局的层级测试确认任意可见边的 target 层 > source 层（跨层布线）。
-  CSS2D 标签附在节点上方：模块 / IO / 顶层节点始终可见，细节算子标签在密集场景（>12 节点）
-  静默，鼠标悬停盒体时通过射线检测显示；点选可由盒体 raycast 或标签按钮触发。
-- **图层与外观**：工具栏 `打开 3D 图层显示` 列出所有顶层根，checkbox 可整层隐藏/恢复；
-  `打开 3D 外观设置` 可调层间距、节点透明度（0.2–1）、开关有向连接线、为当前选中节点改色
-  （`colorOverrides` 按节点 id 持久到本次场景）与恢复分类配色。「重置视角」只重置相机与
-  fit，不改变展开状态。可见节点超过 500 时提示折叠或切回 2D，不强行生成超大 WebGL 对象树。
-- **展开与联动**：双击模块（raycast 或标签）调用与 2D 相同的 Zustand `toggleModule`，并
-  自动 fit；展开后该模块隐藏、子节点出现、HUD 更新可见计数。`expandedAncestor` 出现
-  「返回上层，收起 …」按钮，收起最近的已展开祖先并把选择移回该模块。选中节点、展开集合、
-  搜索聚焦在 2D ↔ 3D 间共享；切 2D 时 `show2D` 只在当前选中节点仍可见时请求 `fitView`，
-  不修改 `expandedModules`（如被隐藏则让 React Flow 自己适配全景）。
+- **分层架构（阶段体积）**：`layoutArchitectureScene(ir)` 折叠顶层节点；相邻同 op_type、
+  同名去数字后缀的模块合成一阶段（`Transformer block ×2`），显示 `2 层 · 38 内部节点`。
+  阶段块大小随 `log2(内部节点数+1)`、重复层数与 `log10(参数+1)` 放大；重复 Block 用内部
+  切片线表示；阶段边来自 `buildVisibleEdges(ir, {})` 再映射到阶段。点击阶段会选择主顶层
+  节点，**双击模块阶段会进入 `explode`**。HUD / `data-layout-nodes` 用阶段块数（Transformer
+  Demo 为 5），`data-depth-count` 仍统计 IR 结构深度（3）。架构视图不依赖 `expandedModules`，
+  2D 的展开状态完整保留。
+- **模块拆解（列式流程）**：`layoutExplodedModule` 只取选中模块的直接子节点与直接边，
+  rank → X 列（columnGap ≈3.7），同层兄弟沿 Y 分开，外圈 3D 边框标出拆解范围；点击
+  子模块会继续重定目标（encoder → encoder.attention → 9 子节点）。不再是环形聚拢。
+- **Tensor 立体（聚焦一个张量）**：`layoutTensorFocusScene` 只渲染选中节点的一张
+  输出张量（无输出时取输入）；后三维映射为宽=序列、高=特征、深=批，对数缩放。三个
+  轴标签 + Tensor 卡片显示真实 dtype/shape 和最近 Trace 的 mean/std/min/max 与
+  `stats.sample` 色块；无 Trace/ONNX 时只显示静态 shape，不造假数据。
+- **分支网络**：`layoutBranchScene3D` 在 ≤500 IR 节点时用全展开 leaves，X=rank，Z=lane×3.4；
+  分叉后继取不同 lane，单路径继承、汇合平均；分叉点标签金色标出，`branchPointCount` 和
+  `branchLaneCount` 写入 HUD / data 属性。该视图不改共享 `expandedModules`，不伪造路由权重。
+- **动态计算**：进入模式列 `GET /traces` 取最新 Trace；以事件的顶层祖先把当前阶段体积块
+  高亮，底部 Trace 条提供上一步/下一步/播放/暂停/滑杆，并显示 module_class、sequence、
+  call_index、duration、输入→输出 shape。没有 Trace 时显示引导；ONNX 不能执行 Trace。
+- **3D 视图控制栏**：五种模式共用「整体布局 / 展开全部 / 折叠全部 / 隐藏连接 /
+  显示维度 / 显示参数 / 重置视角」；显示维度/参数把真实 shape、阶段参数合计写进 CSS2D label。
+  原图层、外观、全屏工具栏保留。阶段/内部节点/深度、Block 层数、节点自身 shape 与模型
+  最终输出的区别见 [scene3d-explorer.md](scene3d-explorer.md)。
+- **对比页例外**：`diff` overlay 存在时 `useStageBlocks=false`，继续使用节点级
+  `layoutModelScene3D`，所以 `data-node-id` 差异标签集合与 2D 严格相等（E2E 契约）。
+- **相机与画幅**：`PerspectiveCamera(42°)` 投八个 AABB 角点迭代居中，NDC 留边；
+  `ResizeObserver` 更新 aspect；布局变化或「重置视角」重新 fit，选中/样式变化保留相机。
+  `OrbitControls` 旋转缩放平移（maxDistance=170，阻尼开启）。
+- **几何与连接**：每个可见块是分类色 MeshStandardMaterial + EdgesGeometry + 选中 halo；
+  `CatmullRomCurve3` 曲线与 ConeGeometry 箭头。CSS2D 标签在节点/阶段上方；>12 节点时
+  细节算子标签静默，hover 才显示。`display dimensions/params` 写真实字段。
+- **图层与外观**：`打开 3D 图层显示` 仍按顶层根 checkbox；`打开 3D 外观设置` 可调层间距
+  （影响 stage gap 与 rank 列间距）、透明度、连接线、选中节点颜色；`重置视角` 不动状态。
+  超过 500 个可见节点时提示切回 2D，不生成超大 WebGL 树。
+- **展开与联动 / 生命周期**：双击阶段进入 explode；其余模式节点 click/raycast 与标签联动。
+  `expandedModules` 仍驱动 2D；切换 2D/3D 保留 selection。渲染器、CSS2D、raycast 与 rAF
+  在卸载时停止并 dispose geometry/material；StrictMode 二次挂载会重新初始化。
 - **生命周期**：渲染器、CSS2D 渲染器、raycast 监听与 `requestAnimationFrame` 在组件卸载时
   停止并 `dispose` geometry/material；StrictMode 二次挂载也会重新初始化相机。
 

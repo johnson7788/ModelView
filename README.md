@@ -26,12 +26,13 @@
 - **霓虹工作台**：参考图式的顶部导航、模型库 / 模型信息 / 结构树三栏、3D 结构舞台、
   模块详情、执行流程动画与参数分布统计。
 - **3D 探索工作台**：3D 控制栏可在「分层架构 / 模块拆解 / Tensor 立体 / 分支网络 /
-  动态计算」五种空间表达间切换。分层架构把模块嵌套深度压到 Y 轴、顶层阶段放在地板牌上，
-  体块体积按参数量对数放大；拆解模式按执行顺序把当前模块的直接子节点排成 3D 环；Tensor
-  模式按输出 shape 缩放体块并显示真实激活均值/方差；分支模式沿 Z 轴分出 lane、金色标出
-  分叉点；动态计算读取真实 Trace 逐步高亮当前节点和输入输出 shape。支持整体布局 / 展开全部 /
-  折叠全部 / 隐藏连接 / 显示维度 / 显示参数 / 重置视角，OrbitControls 旋转缩放平移与
-  2D ↔ 3D 选中、展开状态同步保持不变。详见 [docs/scene3d-explorer.md](docs/scene3d-explorer.md)。
+  动态计算」五种空间表达间切换。分层架构把顶层折叠成 Input → Embedding → 重复 Block 堆叠 →
+  Head → Output 的 5 个阶段体积块，显示内部节点数、层数与参数量体积，不再把 17 个小节点
+  沿直线挤在一起；拆解模式按拓扑列呈现当前模块的直接子节点流；Tensor 模式聚焦当前节点的
+  一张张量体积块（三轴 shape、真实 Trace 统计与 sample 色块）；分支模式沿 Z 轴分出 lane、
+  金色标出分叉点；动态计算读取真实 Trace 逐步高亮阶段并显示输入输出 shape。支持整体布局 /
+  展开全部 / 折叠全部 / 隐藏连接 / 显示维度 / 显示参数 / 重置视角。详见
+  [docs/scene3d-explorer.md](docs/scene3d-explorer.md)。
 - **可信的解析链路**：ONNX 在独立子进程中解析；上传的 Python 只在专门的 worker 子进程导入，
   API 进程从不执行它，`.pt` 仅经 `torch.load(weights_only=True)` 读取 state_dict。
 - **PyTorch FX + 模块树**：从 `named_modules()` 保留自定义模块层级，用 FX 节点连接数据流，
@@ -89,7 +90,7 @@
 
 ![PyTorch 源码映射：encoder.attention.q_proj 对应 model.py 第 19 行](docs/pytorch-source-map.png)
 
-![3D 分层架构：阶段地板、模块层级深度与 3D 视图控制栏](docs/model-workspace-3d-threejs.png)
+![3D 分层架构：5 个阶段体积块（Input → Embedding → Transformer block ×2 → Head → Output）](docs/model-workspace-3d-threejs.png)
 
 ![动态演示：真实 Forward Trace、GSAP 时间轴与本次调用的真实输入输出](docs/trace-playback.png)
 
@@ -150,19 +151,20 @@ TinyTextModel v1/v2、TinyAttention、TinyMoE、TinyMultimodal）；以下手动
 在模型库页面选择或拖入 [transformer_demo.onnx](examples/transformer/transformer_demo.onnx)，
 名称可填 `Transformer Demo`，然后点击「上传并开始解析」。解析完成后点击「打开结构」：
 
-1. 默认进入 **Three.js 3D 结构**：Block 1 已展开、Attention 自动选中，HUD 显示
-   「17 节点 · 15 执行级 · 2 深度层 · 5 阶段」，右侧是模块详情、底部是「结构演示」流程与参数分布。
-   「图层显示 / 外观设置」按钮可控制按顶层图层显示隐藏、层间距（3–9）、节点透明度、颜色与
-   有向连接线；场景支持拖动旋转、滚轮缩放、右键平移、重置视角与全屏。
+1. 默认进入 **3D 分层架构**：画面是 5 个阶段体积块（Input → Embedding →
+   Transformer block ×2 → Prediction head → Output），HUD 显示「5 阶段 · 38 内部节点 ·
+   3 层结构」，右侧 Attention 详情与底部「结构演示」流程保持同步。「显示维度 / 显示参数」
+   会把真实 shape 与阶段参数合计写进标签；图层显示 / 外观设置 / 重置视角 / 全屏仍在。
 2. 点击上方 **2D 结构图**：会聚焦当前选中的 Attention（可见 17 个节点）；
    点击右上角「折叠全部模块」恢复 6 个顶层节点的全局概览。
 3. 点击左侧结构树中 Block 的展开箭头，可看到 Attention / FFN 与真实算子；
    在结构树搜索 `Softmax`，会自动展开祖先模块、切到 2D 并居中高亮目标节点。
 4. 右侧详情中切换「可视化」查看 `float32 [batch, 8, 8]`，切换「参数」查看 `axis = -1`、
    权重名与算子属性。热力图标注为示例，不是实际前向权重。
-5. 双击 Attention 模块或点击节点右上角箭头可继续拆解；在左侧模块树中可折叠。
-6. 在 3D 中双击 `Transformer block 2` 可展开（28 个可见节点），此时「返回上层 · Transformer block 2」
-   可收起；切换到 2D 再切回 3D，选中节点与展开状态保持不变。
+5. **双击 `Transformer block ×2` 阶段块**会进入「模块拆解」，显示这个 Block 的 12 个直接
+   子节点；拆解内点 `Attention` 可继续进入 4 个直接子节点，再点 Softmax 看细节。
+6. 「← 返回分层架构」回到阶段总览；切到 2D 时完整的展开模块和选中 Attention 会保留，
+   再切回 3D 仍是 5 个阶段块（选中节点保持）。
 
 示例模型由 [generate_demo.py](examples/transformer/generate_demo.py) 生成：两层 pre-norm
 Transformer，包含 36 个 ONNX 算子、45 条边、6 个推断模块（其中 2 个 Attention、

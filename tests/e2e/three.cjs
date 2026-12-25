@@ -1,9 +1,10 @@
 'use strict';
 
 /**
- * V0.3 Three.js acceptance: WebGL scene over the shared Model IR, layer and
- * appearance controls, node selection, double-click expansion, return to
- * parent, orbit/zoom, and 2D ↔ 3D state preservation.
+ * Three.js acceptance for the stage-volume architecture view:
+ * five stage blocks, layer visibility, appearance/fullscreen controls,
+ * stage selection, double-click to enter module explode, return to
+ * architecture, 2D/3D selection continuity, and orbit/zoom/pan reset.
  */
 
 const fs = require('fs');
@@ -90,21 +91,43 @@ async function main() {
     modelId = record.id;
     await page.goto(`${BASE_URL}/models/${modelId}`, { waitUntil: 'networkidle' });
     await page.waitForSelector('.scene3d--three canvas.scene3d-three__canvas');
-    await page.waitForFunction(() => document.querySelectorAll('.scene3d-three__label').length === 17);
+    await page.waitForFunction(() => document.querySelectorAll('.scene3d-three__label').length === 5);
     const stage = page.locator('.scene3d--three');
-    assert((await stage.getAttribute('data-layout-nodes')) === '17', 'default 3D layout is not 17 nodes');
-    assert(Number(await stage.getAttribute('data-layout-layers')) > 1, '3D layout has no depth layers');
-    assert((await page.locator('.scene3d-three__label.is-selected').innerText()).trim() === 'Attention', 'selected Attention is not highlighted in 3D');
-    console.log('✓ Three.js scene renders the shared 17-node IR and selected attention');
+    assert((await stage.getAttribute('data-layout-nodes')) === '5', 'architecture did not collapse to 5 stage blocks');
+    assert((await stage.getAttribute('data-scene-mode')) === 'architecture', 'default 3D mode is not architecture');
+    assert((await stage.getAttribute('data-depth-count')) === '3', 'structure depth HUD is not 3');
+    assert(
+      (await page.locator('.scene3d-three__label.is-selected').innerText()).includes('Transformer block ×2'),
+      'selected Attention did not highlight its parent stage volume',
+    );
+    console.log('✓ stage-volume architecture renders Input → Embedding → Transformer block ×2 → Head → Output');
 
     await page.getByRole('button', { name: '打开 3D 图层显示' }).click();
     const blockLayer = page.getByLabel('显示图层 Transformer block', { exact: true });
     await blockLayer.uncheck();
-    await page.waitForFunction(() => document.querySelector('.scene3d--three')?.getAttribute('data-layout-nodes') === '5');
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('.scene3d-three__label')].some((label) =>
+        label.textContent?.includes('Transformer block 2'),
+      ),
+    );
     await blockLayer.check();
-    await page.waitForFunction(() => document.querySelector('.scene3d--three')?.getAttribute('data-layout-nodes') === '17');
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('.scene3d-three__label')].some((label) =>
+        label.textContent?.includes('Transformer block ×2'),
+      ),
+    );
     await page.getByRole('button', { name: '打开 3D 图层显示' }).click();
-    console.log('✓ 3D layer visibility hides a whole module band and restores it');
+    console.log('✓ 3D layer visibility removes one repeated stage and restores the merged volume');
+
+    const stageBlockButton = page.getByRole('button', {
+      name: '选择阶段 Transformer block ×2',
+      exact: true,
+    });
+    await stageBlockButton.click();
+    assert(
+      (await page.locator('.detail-identity__copy h3').innerText()).trim() === 'Transformer block',
+      'stage selection did not map to its first module',
+    );
 
     await page.getByRole('button', { name: '打开 3D 外观设置' }).click();
     const spacing = page.getByLabel('层间距');
@@ -127,37 +150,39 @@ async function main() {
     await page.getByRole('button', { name: '重置外观' }).click();
     await page.waitForFunction(() => document.querySelector('.scene3d--three')?.getAttribute('data-layer-spacing') === '5.20');
     await page.getByRole('button', { name: '打开 3D 外观设置' }).click();
-    console.log('✓ 3D appearance controls change layer spacing, opacity, edges and node color');
+    console.log('✓ 3D appearance controls change layer spacing, opacity, edges and stage face color');
 
-    const blockTwoLabel = page.getByRole('button', { name: '选择节点 Transformer block 2' });
-    await blockTwoLabel.click();
-    await page.waitForFunction(() => document.querySelector('.detail-identity__copy h3')?.textContent === 'Transformer block 2');
-    await blockTwoLabel.dblclick();
-    await page.waitForFunction(() => document.querySelector('.scene3d--three')?.getAttribute('data-layout-nodes') === '28');
-    const returnButton = page.getByRole('button', { name: /返回上层，收起 Transformer block 2/ });
-    await returnButton.waitFor();
-    await returnButton.click();
-    await page.waitForFunction(() => document.querySelector('.scene3d--three')?.getAttribute('data-layout-nodes') === '17');
-    console.log('✓ clicking a 3D node updates the inspector; double-click expands and 返回上层 collapses');
+    await stageBlockButton.dblclick();
+    await page.waitForFunction(() => document.querySelector('.scene3d--three')?.getAttribute('data-scene-mode') === 'explode');
+    await page.waitForFunction(() => document.querySelector('.scene3d--three')?.getAttribute('data-layout-nodes') === '12');
+    assert(
+      (await page.locator('.detail-identity__copy h3').innerText()).trim() === 'Transformer block',
+      'explode did not keep the selected block in the inspector',
+    );
+    await page.getByRole('button', { name: /返回分层架构/ }).click();
+    await page.waitForFunction(() => document.querySelector('.scene3d--three')?.getAttribute('data-scene-mode') === 'architecture');
+    await page.waitForFunction(() => document.querySelector('.scene3d--three')?.getAttribute('data-layout-nodes') === '5');
+    console.log('✓ double-click a stage block enters module explode and returns to the architecture overview');
 
-    await blockTwoLabel.dblclick();
-    await page.waitForFunction(() => document.querySelector('.scene3d--three')?.getAttribute('data-layout-nodes') === '28');
     await page.locator('.nv-view-tabs button').filter({ hasText: '2D 结构图' }).click();
-    await page.waitForFunction(() => document.querySelectorAll('.react-flow__node').length === 28);
+    await page.waitForSelector('.react-flow__node');
+    const flowCount = await page.locator('.react-flow__node').count();
+    assert(flowCount === 17, `2D view should keep the expanded block state (got ${flowCount} nodes)`);
     await page.locator('.nv-view-tabs button').filter({ hasText: '3D 结构' }).click();
     await page.waitForSelector('.scene3d--three canvas.scene3d-three__canvas');
-    await page.waitForFunction(() => document.querySelector('.scene3d--three')?.getAttribute('data-layout-nodes') === '28');
-    assert((await page.locator('.detail-identity__copy h3').innerText()).trim() === 'Transformer block 2', 'selection was not preserved across 2D/3D');
-    await page.getByRole('button', { name: /返回上层，收起 Transformer block 2/ }).click();
-    await page.waitForFunction(() => document.querySelector('.scene3d--three')?.getAttribute('data-layout-nodes') === '17');
-    console.log('✓ 2D ↔ 3D preserves selection and the expanded module state');
+    await page.waitForFunction(() => document.querySelectorAll('.scene3d-three__label').length === 5);
+    assert(
+      (await page.locator('.detail-identity__copy h3').innerText()).trim() === 'Transformer block',
+      'selection was not preserved across 2D/3D',
+    );
+    console.log('✓ 2D ↔ 3D preserves selection; 2D expansion stays intact while 3D returns to the stage overview');
 
     const canvas = page.locator('.scene3d-three__canvas');
     const box = await canvas.boundingBox();
     assert(box, '3D canvas has no bounding box');
-    const attentionLabel = page.getByRole('button', { name: '选择节点 Attention' });
-    const before = await attentionLabel.boundingBox();
-    assert(before, 'selected 3D label missing');
+    const blockLabel = page.getByRole('button', { name: '选择阶段 Transformer block ×2', exact: true });
+    const before = await blockLabel.boundingBox();
+    assert(before, 'selected stage label missing');
     const startX = box.x + 60;
     const startY = box.y + box.height - 62;
     await page.mouse.move(startX, startY);
@@ -165,12 +190,12 @@ async function main() {
     await page.mouse.move(startX + 150, startY - 70, { steps: 12 });
     await page.mouse.up();
     await page.waitForTimeout(450);
-    const afterOrbit = await attentionLabel.boundingBox();
+    const afterOrbit = await blockLabel.boundingBox();
     assert(afterOrbit && Math.hypot(afterOrbit.x - before.x, afterOrbit.y - before.y) > 8, 'orbit drag did not move the scene');
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.wheel(0, -420);
     await page.waitForTimeout(450);
-    const afterZoom = await attentionLabel.boundingBox();
+    const afterZoom = await blockLabel.boundingBox();
     assert(
       afterZoom && Math.hypot(afterZoom.x - afterOrbit.x, afterZoom.y - afterOrbit.y) > 5,
       'wheel did not zoom the camera',
@@ -182,14 +207,14 @@ async function main() {
     await page.mouse.move(panStartX + 90, panStartY + 20, { steps: 8 });
     await page.mouse.up({ button: 'right' });
     await page.waitForTimeout(450);
-    const afterPan = await attentionLabel.boundingBox();
+    const afterPan = await blockLabel.boundingBox();
     assert(
       afterPan && Math.hypot(afterPan.x - afterZoom.x, afterPan.y - afterZoom.y) > 5,
       'right-drag did not pan the camera',
     );
-    await page.getByRole('button', { name: '重置视角' }).click();
+    await page.getByRole('button', { name: '重置视角', exact: true }).click();
     await page.waitForTimeout(350);
-    const afterReset = await attentionLabel.boundingBox();
+    const afterReset = await blockLabel.boundingBox();
     assert(
       afterReset && Math.hypot(afterReset.x - before.x, afterReset.y - before.y) < 3,
       'reset view did not restore the initial fit',

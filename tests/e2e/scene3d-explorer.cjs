@@ -87,9 +87,16 @@ async function main() {
     must((await stage.getAttribute('data-scene-mode')) === 'architecture', 'default mode is not architecture');
     must((await page.locator('.scene3d-three__mode-tabs button').count()) === 5, 'five view modes missing');
     must(Number(await stage.getAttribute('data-depth-count')) >= 2, 'hierarchy depth must exceed one');
-    must(Number(await stage.getAttribute('data-stage-count')) > 0, 'architecture stages missing');
     const initialNodes = await nodeCount();
-    console.log('✓ architecture mode exposes depth, stages and the five-mode control bar');
+    must(initialNodes === 5, 'architecture should collapse the model into five stage volumes');
+    must((await page.locator('.scene3d-three__label.is-stage').count()) === 5, 'stage volume labels missing');
+    must(
+      (await page.locator('.scene3d-three__label').allInnerTexts()).some((label) =>
+        label.includes('encoder'),
+      ),
+      'architecture is missing the encoder stage volume',
+    );
+    console.log('✓ architecture mode renders stage volumes, depth info and the five-mode control bar');
 
     await page.getByRole('button', { name: '显示维度', exact: true }).click();
     await page.waitForFunction(() => document.querySelectorAll('[data-label-meta="dimensions"]').length > 0);
@@ -109,18 +116,25 @@ async function main() {
     must((await stage.getAttribute('data-show-edges')) === '1', 'show-edges did not restore edges');
 
     await page.getByRole('button', { name: '展开全部', exact: true }).click();
-    await page.waitForFunction((count) => {
-      const value = Number(document.querySelector('.scene3d--three')?.getAttribute('data-layout-nodes'));
-      return value > count;
-    }, initialNodes);
+    await page.locator('.nv-view-tabs button').filter({ hasText: '2D 结构图' }).click();
+    await page.waitForSelector('.react-flow__node');
+    must((await page.locator('.react-flow__node').count()) > initialNodes, 'expand-all did not expand 2D nodes');
+    await page.locator('.nv-view-tabs button').filter({ hasText: '3D 结构' }).click();
+    await page.waitForSelector('.scene3d--three canvas.scene3d-three__canvas');
+    await page.waitForFunction(() => document.querySelectorAll('.scene3d-three__label').length === 5);
     await page.getByRole('button', { name: '折叠全部', exact: true }).click();
-    await page.waitForFunction(() => document.querySelector('.scene3d--three')?.getAttribute('data-layout-nodes') === '5');
+    await page.locator('.nv-view-tabs button').filter({ hasText: '2D 结构图' }).click();
+    await page.waitForFunction(() => document.querySelectorAll('.react-flow__node').length === 5);
+    await page.locator('.nv-view-tabs button').filter({ hasText: '3D 结构' }).click();
+    await page.waitForSelector('.scene3d--three canvas.scene3d-three__canvas');
+    await page.waitForFunction(() => document.querySelectorAll('.scene3d-three__label').length === 5);
     await page.getByRole('button', { name: '整体布局', exact: true }).click();
-    await page.waitForTimeout(400);
-    must((await nodeCount()) === 5, 'overall layout should collapse to five top-level nodes');
+    await page.waitForTimeout(300);
+    must((await nodeCount()) === 5, 'overall layout should reset to the five stage volumes');
+    must((await page.locator('.detail-empty').count()) === 1, 'overall layout should clear the selection');
     console.log('✓ show dimensions/params, hide edges, expand/collapse and overall layout controls work');
 
-    await page.getByRole('button', { name: '选择节点 encoder', exact: true }).click();
+    await page.getByRole('button', { name: '选择阶段 encoder', exact: true }).click();
     await page.getByRole('tab', { name: '模块拆解', exact: true }).click();
     await page.waitForFunction(() => document.querySelector('.scene3d--three')?.getAttribute('data-scene-mode') === 'explode');
     await page.waitForFunction(() => document.querySelector('.scene3d--three')?.getAttribute('data-explode-child-count') === '7');
@@ -138,7 +152,9 @@ async function main() {
     await page.waitForFunction(() => document.querySelector('.scene3d-tensor-card')?.getAttribute('data-has-trace-stats') === 'true');
     const tensorCard = await page.locator('.scene3d-tensor-card').innerText();
     must(tensorCard.includes('mean') && tensorCard.includes('std'), 'tensor stats card missing');
-    must(Number(await stage.getAttribute('data-visible-tensor-count')) > 0, 'tensor volume count missing');
+    must(Number(await stage.getAttribute('data-visible-tensor-count')) === 1, 'tensor focus should show one volume');
+    must((await page.locator('.scene3d-three__axis-label').count()) >= 2, 'tensor axis labels missing');
+    must((await page.locator('.scene3d-tensor-card__heatmap i').count()) > 0, 'real sample heatmap missing');
     console.log('✓ Tensor mode shows shape, dtype and real activation statistics from Trace');
 
     await page.getByRole('tab', { name: '分支网络', exact: true }).click();

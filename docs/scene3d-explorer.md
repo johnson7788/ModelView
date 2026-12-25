@@ -1,71 +1,90 @@
-# 3D 探索视图：五种空间表达与控制栏
+# 3D 探索视图：阶段体积与五种空间表达
 
-3D 视图不再只是把 2D 节点沿直线摆开。顶部 **3D 视图控制栏** 在同一个 `ModelIR` 上
-切换五种空间表达；共同的「整体布局 / 展开全部 / 折叠全部 / 隐藏连接 / 显示维度 /
-显示参数 / 重置视角」操作始终可用。
+3D 视图从一个“节点图换到三维坐标”的细粒度视图，改成以**阶段体积块**为主视觉的探索画面。
+所有模式仍消费同一个 ModelIR：分层架构负责整体，模块拆解负责内部，Tensor 模式负责数据体积，
+分支网络负责多路结构，动态计算负责真实执行。
 
-![新的 3D 分层架构视图](model-workspace-3d-threejs.png)
+![分层架构：Input → Embedding → Transformer block ×2 → Head → Output](model-workspace-3d-threejs.png)
 
-## 五种模式
+## 分层架构（默认）
 
-| 模式             | 空间规则                                                                                                                              | 回答的问题                                                                    |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| 分层架构（默认） | X = 拓扑执行级；Y = 模块嵌套深度（子节点在下一层）；Z = 顶层阶段带。重复的顶层 Block 合成一个阶段牌，例如 `03 · Transformer block ×2` | 模型整体怎样分层、哪些块重复、展开后子层落在哪                                |
-| 模块拆解         | 只显示当前模块的直接子节点与它们之间的直接边；按执行顺序排在 3D 环形层上（每环最多 8 个），中心有拆解环标记                           | 这个模块由哪些子模块 / 算子组成，Q·Kᵀ → Scale → Softmax 等如何串起来          |
-| Tensor 立体      | 每个可见节点按输出张量的后三维缩放体块：宽 = 序列维、高 = 特征维、深 = 批维；对数比例                                                 | 同一层不同节点的数据体积和形状差异；选中节点可看 shape / dtype / 真实激活统计 |
-| 分支网络         | 完整展开可见叶节点；X = 执行级，沿 Z 轴为分支带。分叉给每个后继分配不同 lane，单路径继承，汇合取平均 lane；分叉点标签用金色标出       | 哪些节点产生多条路径、分支在哪里汇合                                          |
-| 动态计算         | 读取最近一次真实 Forward Trace，按 sequence 逐步高亮可见节点；底部时间轴可播放 / 暂停 / 上一步 / 下一步 / 拖拽                        | 真实一次执行到了哪一步、节点输入输出 shape 和耗时                             |
+`layoutArchitectureScene(ir, {hiddenRootIds})` 把顶层节点折叠成**语义阶段**：
 
-## 空间语义
+- 顶层相邻、同 op_type、同名去数字后缀的模块合成一块（例如两个 `Transformer block` 成为
+  `Transformer block ×2`）。阶段体积显示 `N 层 · M 内部节点`；Transformer Demo 是 5 个阶段、
+  38 个内部节点、3 层结构深度。
+- 阶段块的体积不是固定的：Block 的边长随 `log2(内部节点数+1)` 增大、随重复层数加宽；所有
+  阶段再统一乘 `1 + min(0.35, log10(参数+1)×0.04)` 的参数量因子。右侧模型统计卡依然是原始
+  参数数字，体积只是对数示意。
+- 多个 Block 的合并阶段沿 X 方向画出内部切片线，外观像一叠层块，而不是一串小方块。
+- 阶段连线来自 `buildVisibleEdges(ir, {})`，把顶层边重映射到合并后的阶段；同一块内部的边
+  不再画出来。`显示维度` 只显示阶段主节点的真实输出 shape，`显示参数` 显示阶段参数合计。
+- 点击阶段会选中它的主顶层节点（Transformer 的 `Transformer block ×2` 映射到第一块）；
+  **双击模块阶段进入模块拆解**。HUD 与 `data-layout-nodes` 里的值是阶段块数，不是 IR 节点数。
+- 该模式不看 `expandedModules`：展开/折叠状态仍完整保留给 2D 与其它详细模式，分层架构始终是
+  干净的整体图。点「整体布局」会折叠、清空选择并回到此模式。
+- 对比页在带有 `diff` overlay 时仍保留**节点级** 3D 布局（`useStageBlocks=false`），确保
+  `data-node-id` 差异标签和 2D 的 diff 集合严格一致；这是刻意保留的例外。
 
-- **层级深度**：`SceneNodePlacement.depth` 是节点到顶层根的父链层数；架构模式中每深一层向
-  Y 下移 `4.2` 单位。`depthCount` 显示在 HUD 中，顶层节点 depth=0。
-- **参数量 → 体积**：`sceneNodeSize()` 在 kind 基础体积上按
-  `1 + min(0.75, log10(params + 1) × 0.1)` 放大，参数更多的投影层会更大，但做了上限免得
-  一个巨大张量把其他节点压得看不见。
-- **阶段牌**：`buildStages()` 把顶层节点按顺序分组；相邻同名同 op_type 的顶层模块合并为
-  一组（如两个 `Transformer block`）。单根阶段已有节点标签，所以不会重复渲染 stage 文字。
-- **拆解目标**：`explodableModuleFor(ir, selectedNodeId)` 先取当前的 module（或最近的有子节点
-  的祖先），没有选择时回退到第一个可拆模块。选中拆解环里的子模块并点击即可继续向下拆。
-- **分支 lane**：`layoutBranchScene3D()` 以 X 为 rank，Z = lane × 3.4；最多 500 个节点时
-  使用完整展开的 leaves，避免当前折叠状态把分支藏掉，不修改共享的 `expandedModules`。
-  超过上限时退回当前展开图。
-- **Tensor 体块**：`tensorBoxSize()` 取输出张量（无输出时取输入）的后三维；命名维如
-  `batch`、`seq`、`hidden` 有固定示意值，数字维直接取并对数压缩。体块大小是可视化示意，
-  不是实际物理大小；shape / dtype 来自 IR。
-- **动态计算**：进入该模式自动查询最新 Trace；每次 step 自动选中事件的 `node_id` 并把其视为
-  当前执行节点（若该节点被折叠，则高亮其可见祖先）。底部显示 event 的 module_class、
-  sequence、call_index、duration、输入/输出 shape。没有 Trace 时提示先去「动态演示」页运行。
+## 模块拆解
 
-## 控制栏与操作
+- 目标由 `explodableModuleFor(ir, selectedNodeId)` 决定：选中模块，否则最近的带子节点祖先，
+  否则第一个可拆模块。
+- 只显示该模块的**直接子节点**与它们之间的直接边。子节点按拓扑 rank 排列成列（columnGap
+  `max(2.8, min(4.6, layerSpacing×0.72))`），同层兄弟沿 Y 分开；外圈是包住所有子节点的
+  3D 边框。Q/K/V 的列、Softmax、out_proj 等沿执行方向走。
+- 点击拆解内的子模块会继续把拆解目标切到该子模块（例如 `encoder` → `encoder.attention`），
+  HUD 的 `data-explode-child-count` 同步更新。无子模块的模型会显示提示而不是空场景。
 
-- 模式：`分层架构`、`模块拆解`、`Tensor 立体`、`分支网络`、`动态计算`
-- `整体布局`：折叠所有模块、清空选中、切回分层架构并重新适配；想看干净的整体图时先点它
-- `展开全部` / `折叠全部`：操作共享的 `expandedModules`，2D/3D 保持一致
-- `隐藏连接` / `显示连接`：写入同一个 `showEdges`，外观面板的 checkbox 同步
-- `显示维度` / `显示参数`：标签下追加 `[batch, 8, 48]`、`40.5K 参数` 等真实字段
-- `重置视角`：只重置相机；入口 3D 的层间距 / 透明度 / 颜色面板仍在右上角
-- `全屏查看 3D 结构`：复用 `useFullscreenElement`，支持 Esc、退出按钮与 CSS 回退
+## Tensor 立体
 
-## 数据边界
+- `layoutTensorFocusScene(ir, selectedNodeId)` 只保留一个选中节点：它的输出张量（无输出时
+  取输入）成为画面中央的 3D 体积块。后三维对应：宽 = 序列维、高 = 特征维、深 = 批维；
+  数值维直接取对数缩放，命名维有示意值。
+- 三个 CSS2D 轴标签标出当前 shape 的各维；Tensor 卡片显示 dtype、shape，以及最近一份
+  Trace 对应该节点的真实 `mean / std / min / max` 和 `stats.sample` 色块（真实样本值）。
+- 没有 Trace 或 ONNX 只显示静态 shape / dtype，并明确说明不能读真实激活统计；不会伪造
+  权重、均值或注意力数值。
+- 样本色块（`stats.sample`）与统计数字来自保存的 Trace，不是模型权重的二次加工。
 
-- 「模型信息 → Block 层数」统计顶层 `category=block` 的模块数（没有 Block 时退到顶层模块数），
-  和 3D HUD 的「执行级 / 深度层 / 阶段」不是同一口径。Transformer Demo 的 Block 层数是
-  2，展开后 15 个拓扑执行级、2 层结构深度、5 个阶段。
-- 节点详情的输入输出始终是**该节点自身的边界张量**，不一定等于模型最终输出。例如 Transformer
-  Demo 的 Attention 输出是 `[batch, 8, 48]`，经过 Prediction head 后模型最终输出是
-  `[batch, 8, 32]`；概览会用 `data-shape-context` 小字明确标注这两者。
-- `动态计算` 展示的是保存的最近一次 Trace，不会在 3D 模式里自动重新推理；ONNX 不能运行
-  Trace，进入该模式会显示提示。要重新推理请到「动态演示」页签运行。
-- 底部「执行流程动画」仍是结构 storyboard（明确标注「结构演示」）；3D 动态计算栏才是
-  真实 Trace 的逐步状态。两者不把估算或结构步骤写成实测。
-- 拆解只展开直接子节点，不自动递归全部后代；要更深层继续选择子模块即可。
-- 3D 控制栏/模式是纯前端表达；没有改 Model IR，也不改已有 2D 比较与导出。
+## 分支网络
+
+- 沿用 `layoutBranchScene3D`：最多 500 个 IR 节点时使用完整展开的 leaves；否则使用当前展开。
+- X = 拓扑执行级，Z = 分支带。分叉节点的每个后继获得不同 Z lane，单路径继承，汇合取平均；
+  `branchPointCount` / `branchLaneCount` 写入 HUD 与 data 属性，分叉点标签用金色标出。
+- 该模式只改布局，不改共享的 `expandedModules`。不显示不支持的路由权重；箭头只表示结构。
+
+## 动态计算
+
+- 进入该模式会列 `GET /api/models/{id}/traces` 并加载最新 Trace。`scene` 仍是阶段体积块，
+  但按当前 Trace 事件的顶层祖先（例如 `EncoderBlock` → `encoder`）高亮整块阶段；底部
+  Trace 条显示当前 `module_class`、sequence、call_index、duration、输入/输出 shape。
+- 支持上一步、下一步、播放/暂停、滑杆。每个 step 会选中事件 `node_id` 并驱动右侧详情。
+- 没有 Trace 会提示先到「动态演示」页运行一次；ONNX 模型没有 Forward Trace。底部
+  「执行流程动画」仍是明确标注的「结构演示」，与真实 Trace 分开。
+
+## 视图控制栏
+
+- 五模式：分层架构 / 模块拆解 / Tensor 立体 / 分支网络 / 动态计算
+- 通用操作：整体布局、展开全部、折叠全部、隐藏连接、显示维度、显示参数、重置视角
+- 原 3D 浮动工具仍在右上角：图层显示、外观设置、全屏；外观面板中可调层间距、透明度、
+  连接线与选中节点颜色
+- `data-scene-mode`、`data-layout-nodes`、`data-depth-count`、`data-explode-child-count`、
+  `data-visible-tensor-count`、`data-branch-points`、`data-trace-index/total` 暴露给验收脚本
+
+## 数据口径纠偏
+
+- 「模型信息 → Block 层数」是顶层 `category=block` 的模块数（无 Block 时退到顶层模块数），
+  与 HUD 的「阶段 / 内部节点 / 结构深度」不是同一口径。Transformer Demo 的 Block 层数为 2，
+  阶段为 5，结构深度为 3。
+- 节点详情里的输入输出是**节点自身边界**。Transformer Demo 的 Attention 输出
+  `[batch, 8, 48]`，模型最终输出 `[batch, 8, 32]`；概览里的 `data-shape-context` 明确标出
+  两者，避免把中间张量当成模型输出。
 
 ## 验证
 
-- 单测 `frontend/src/lib/modelScene3D.test.ts`：层级 depth / stage、参数体积、拆解环形布局、
-  Tensor 体积放大、branch lane 计数。
-- E2E `tests/e2e/scene3d-explorer.cjs` 使用 TinyTextModel 和一个真实 15 步 Trace，
-  验证模式切换、显示开关、整体布局、拆解父子递归、Tensor 激活统计、分支标记与动态计算
-  的 next / play / pause / range；另由 `three.cjs` 保留原 3D 交互回归。
+- 单测：`modelScene3D.test.ts` 覆盖阶段合并/标签/内部节点数/stage 边、参数量体积、
+  explode 列布局、Tensor focus、branch lane 等。
+- E2E：`three.cjs` 验证阶段体积（5 块）、图层显示、外观、双击阶段→模块拆解→返回、
+  2D↔3D 选择保持、OrbitControls；`scene3d-explorer.cjs` 用 TinyTextModel 与真实 15 步
+  Trace 验证五模式、显示开关、拆解递进、Tensor 统计/轴标签/热图块、分支标记、Trace 步进。

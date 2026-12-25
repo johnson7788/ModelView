@@ -173,10 +173,16 @@ async function main() {
     await page.waitForTimeout(900);
     assert((await page.locator('.scene3d').count()) === 1, '3D structure stage missing');
     await page.waitForSelector('.scene3d--three canvas.scene3d-three__canvas');
-    await page.waitForFunction(() => document.querySelectorAll('.scene3d-three__label').length === 17);
+    await page.waitForFunction(() => document.querySelectorAll('.scene3d-three__label').length === 5);
     assert(
-      (await page.locator('.scene3d--three').getAttribute('data-layout-nodes')) === '17',
-      'Three.js scene did not receive the 17 default visible nodes',
+      (await page.locator('.scene3d--three').getAttribute('data-layout-nodes')) === '5',
+      'Three.js scene did not collapse into five architecture stage blocks',
+    );
+    assert(
+      (await page.locator('.scene3d-three__label').allInnerTexts()).some((label) =>
+        label.includes('Transformer block ×2'),
+      ),
+      'repeated Transformer block stage missing',
     );
     assert(
       (await page.locator('.scene3d__step-count').innerText()).trim() === '3 / 5',

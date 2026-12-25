@@ -1,4 +1,5 @@
 import { buildVisibleEdges, getVisibleNodeIds, indexNodes, type NodeIndex } from './graph';
+import { formatShape } from './format';
 import { nodeOrderMap, orderedChildren, orderedTopLevelNodes } from './modelInsight';
 import type { ModelIR, ModelNode, ShapeDim } from '../types/model';
 
@@ -23,6 +24,14 @@ export interface SceneNodePlacement {
   rootId: string;
   layer: number;
   depth: number;
+  /** Architecture stage blocks: every top-level root grouped into this block. */
+  stageRootIds?: string[];
+  stageLabel?: string;
+  stageDetail?: string;
+  stageKind?: 'input' | 'embedding' | 'block' | 'head' | 'output' | 'module' | 'other';
+  stageStackCount?: number;
+  stageNodeCount?: number;
+  stageParamTotal?: number;
 }
 
 export interface SceneEdgePlacement {
@@ -432,6 +441,43 @@ export function layoutTensorScene3D(
   };
 }
 
+/** Tensor mode focuses one selected node so the data volume is the hero. */
+export function layoutTensorFocusScene(
+  ir: ModelIR,
+  nodeId: string | null,
+  options: SceneLayoutOptions = {},
+): ModelSceneLayout | null {
+  if (!nodeId) return null;
+  const byId = indexNodes(ir);
+  const node = byId.get(nodeId);
+  if (!node) return null;
+  const base = tensorBoxSize(node);
+  const size: SceneBoxSize = {
+    width: base.width * 1.45,
+    height: base.height * 1.45,
+    depth: base.depth * 1.45,
+  };
+  const placement: SceneNodePlacement = {
+    node,
+    position: [0, 0, 0],
+    size,
+    rootId: node.id,
+    layer: 0,
+    depth: 0,
+  };
+  return {
+    nodes: [placement],
+    edges: [],
+    roots: [],
+    stages: [],
+    layerCount: 1,
+    depthCount: 1,
+    layerSpacing: options.layerSpacing ?? DEFAULT_LAYER_SPACING,
+    bounds: measureBounds([placement]),
+    visibleTensorCount: 1,
+  };
+}
+
 /**
  * Pick the nearest selected module with children to explode; fall back to the
  * first explodable module in the model for an unselected / operator selection.
@@ -490,29 +536,32 @@ export function layoutExplodedModule(
       left.id.localeCompare(right.id),
   );
   const layerSpacing = options.layerSpacing ?? DEFAULT_LAYER_SPACING;
-  const perRing = ordered.length <= 8 ? ordered.length : 8;
-  const placements: SceneNodePlacement[] = ordered.map((node, index) => {
-    const ring = Math.floor(index / perRing);
-    const ringCount = Math.min(perRing, ordered.length - ring * perRing);
-    const angle =
-      -Math.PI / 2 +
-      (index % perRing) * ((Math.PI * 2) / ringCount) +
-      (ring % 2) * (Math.PI / ringCount);
-    const radius = 4.2 + ring * 2.7;
+  const columnGap = Math.max(2.8, Math.min(4.6, layerSpacing * 0.72));
+  const columns = new Map<number, ModelNode[]>();
+  for (const node of ordered) {
     const layer = rank.get(node.id) ?? 0;
-    return {
-      node,
-      position: [
-        Math.cos(angle) * radius,
-        (layer - maxRank / 2) * 0.9,
-        Math.sin(angle) * radius,
-      ] as SceneVec3,
-      size: sceneNodeSize(node),
-      rootId: moduleNode.id,
-      layer,
-      depth: Math.max(1, hierarchyDepth(node, byId) - hierarchyDepth(moduleNode, byId)),
-    };
-  });
+    const column = columns.get(layer);
+    if (column) column.push(node);
+    else columns.set(layer, [node]);
+  }
+  const placements: SceneNodePlacement[] = [];
+  for (const column of columns.values()) {
+    column.forEach((node, index) => {
+      const layer = rank.get(node.id) ?? 0;
+      placements.push({
+        node,
+        position: [
+          (layer - maxRank / 2) * columnGap,
+          (index - (column.length - 1) / 2) * 2.35,
+          0,
+        ] as SceneVec3,
+        size: sceneNodeSize(node),
+        rootId: moduleNode.id,
+        layer,
+        depth: Math.max(1, hierarchyDepth(node, byId) - hierarchyDepth(moduleNode, byId)),
+      });
+    });
+  }
   const depthCount = Math.max(1, ...placements.map((placement) => placement.depth)) + 1;
   return {
     nodes: placements,
@@ -627,5 +676,200 @@ export function layoutBranchScene3D(
     bounds: measureBounds(placements),
     branchPointCount: [...outgoing.values()].filter((edges) => edges.length > 1).length,
     branchLaneCount: laneValues.length,
+  };
+}
+
+function architectureStageKind(node: ModelNode): NonNullable<SceneNodePlacement['stageKind']> {
+  if (node.kind === 'io') return node.io_role === 'input' ? 'input' : 'output';
+  if (node.category === 'embedding') return 'embedding';
+  if (node.category === 'block') return 'block';
+  if (/head|classifier|logits|prediction/i.test(node.name)) return 'head';
+  if (node.kind === 'module') return 'module';
+  return 'other';
+}
+
+function subtreeNodeCount(node: ModelNode, byId: NodeIndex): number {
+  let count = 0;
+  const stack = [...node.children];
+  while (stack.length > 0) {
+    const id = stack.pop();
+    if (!id) continue;
+    const child = byId.get(id);
+    if (!child) continue;
+    count += 1;
+    stack.push(...child.children);
+  }
+  return count;
+}
+
+function architectureGroupSize(
+  kind: NonNullable<SceneNodePlacement['stageKind']>,
+  groupCount: number,
+  descendants: number,
+  parameters: number,
+): SceneBoxSize {
+  const paramScale = 1 + Math.min(0.35, Math.log10(parameters + 1) * 0.04);
+  if (kind === 'block') {
+    const side = 3.4 + Math.min(2.2, Math.log2(descendants + 1) * 0.44);
+    return {
+      width: side * (0.92 + groupCount * 0.09) * paramScale,
+      height: side * paramScale,
+      depth: side * 0.84 * paramScale,
+    };
+  }
+  if (kind === 'input' || kind === 'output') {
+    return { width: 1.55 * paramScale, height: 3.2 * paramScale, depth: 1.5 * paramScale };
+  }
+  if (kind === 'embedding') {
+    return { width: 2.15 * paramScale, height: 2.8 * paramScale, depth: 1.85 * paramScale };
+  }
+  if (kind === 'head') {
+    return { width: 2.75 * paramScale, height: 2.25 * paramScale, depth: 2.25 * paramScale };
+  }
+  if (kind === 'module') {
+    const side = 2.5 + Math.min(1.6, Math.log2(descendants + 1) * 0.3);
+    return {
+      width: side * paramScale,
+      height: side * 0.86 * paramScale,
+      depth: side * 0.8 * paramScale,
+    };
+  }
+  return { width: 2.1 * paramScale, height: 1.9 * paramScale, depth: 1.5 * paramScale };
+}
+
+/**
+ * Architecture overview: collapse the IR to semantic top-level stages and
+ * render repeated top-level modules (for example two Transformer blocks) as
+ * one stacked volume. This is intentionally coarser than the node graph: the
+ * individual-node details are reachable with the explode / branch modes.
+ */
+export function layoutArchitectureScene(
+  ir: ModelIR,
+  options: SceneLayoutOptions = {},
+): ModelSceneLayout {
+  const layerSpacing = options.layerSpacing ?? DEFAULT_LAYER_SPACING;
+  const byId = indexNodes(ir);
+  const hidden = new Set(options.hiddenRootIds ?? []);
+  const roots = orderedTopLevelNodes(ir).filter((node) => !hidden.has(node.id));
+  const groups: ModelNode[][] = [];
+  for (const root of roots) {
+    const previous = groups.at(-1);
+    const previousRoot = previous?.[0];
+    if (
+      previous &&
+      previousRoot &&
+      root.kind === 'module' &&
+      previousRoot.kind === 'module' &&
+      previousRoot.op_type === root.op_type &&
+      stageName(previousRoot) === stageName(root)
+    ) {
+      previous.push(root);
+    } else {
+      groups.push([root]);
+    }
+  }
+  if (groups.length === 0) {
+    return {
+      nodes: [],
+      edges: [],
+      roots: [],
+      stages: [],
+      layerCount: 0,
+      depthCount: 0,
+      layerSpacing,
+      bounds: { center: [0, 0, 0], span: [0, 0, 0], radius: 0 },
+    };
+  }
+
+  const rootToPlacement = new Map<string, string>();
+  const blocks: SceneNodePlacement[] = [];
+  for (const group of groups) {
+    const primary = group[0];
+    const kind = architectureStageKind(primary);
+    const descendants = group.reduce((total, root) => total + subtreeNodeCount(root, byId), 0);
+    const parameters = group.reduce((total, root) => total + (root.parameters?.total ?? 0), 0);
+    const label =
+      kind === 'input'
+        ? ir.inputs.length > 1
+          ? `Input · ${primary.name}`
+          : 'Input'
+        : kind === 'output'
+          ? ir.outputs.length > 1
+            ? `Output · ${primary.name}`
+            : 'Output'
+          : kind === 'embedding' && group.length === 1
+            ? 'Embedding'
+            : group.length > 1
+              ? `${stageName(primary)} ×${group.length}`
+              : primary.name;
+    const shape = primary.outputs[0]?.shape ?? primary.inputs[0]?.shape ?? null;
+    const detail =
+      descendants > 0
+        ? `${group.length > 1 ? `${group.length} 层 · ` : ''}${descendants} 内部节点`
+        : formatShape(shape);
+    for (const root of group) rootToPlacement.set(root.id, primary.id);
+    blocks.push({
+      node: primary,
+      position: [0, 0, 0],
+      size: architectureGroupSize(kind, group.length, descendants, parameters),
+      rootId: primary.id,
+      layer: blocks.length,
+      depth: group.length > 1 ? 1 : 0,
+      stageRootIds: group.map((root) => root.id),
+      stageLabel: label,
+      stageDetail: detail,
+      stageKind: kind,
+      stageStackCount: group.length,
+      stageNodeCount: descendants,
+      stageParamTotal: parameters,
+    });
+  }
+
+  // CSS2D labels have a fixed screen size, so stage spacing must be generous
+  // enough that neighboring block labels do not collide after perspective fit.
+  const gap = Math.max(3.4, layerSpacing * 1.15);
+  let cursor = 0;
+  for (const block of blocks) {
+    cursor += block.size.width / 2;
+    block.position[0] = cursor;
+    cursor += block.size.width / 2 + gap;
+  }
+  const totalWidth = cursor - gap;
+  for (const block of blocks) block.position[0] -= totalWidth / 2;
+
+  const edgeMap = new Map<string, SceneEdgePlacement>();
+  for (const edge of buildVisibleEdges(ir, {})) {
+    const sourceGroup = rootToPlacement.get(edge.source);
+    const targetGroup = rootToPlacement.get(edge.target);
+    if (!sourceGroup || !targetGroup || sourceGroup === targetGroup) continue;
+    const key = `${sourceGroup}→${targetGroup}`;
+    const existing = edgeMap.get(key);
+    if (existing) {
+      for (const tensor of edge.tensors) {
+        if (!existing.tensors.includes(tensor)) existing.tensors.push(tensor);
+      }
+    } else {
+      edgeMap.set(key, {
+        id: `stage:${key}`,
+        source: sourceGroup,
+        target: targetGroup,
+        tensors: [...edge.tensors],
+      });
+    }
+  }
+
+  let depthCount = 0;
+  for (const node of ir.nodes) {
+    depthCount = Math.max(depthCount, hierarchyDepth(node, byId));
+  }
+  return {
+    nodes: blocks,
+    edges: [...edgeMap.values()],
+    roots: [],
+    stages: [],
+    layerCount: blocks.length,
+    depthCount: depthCount + 1,
+    layerSpacing,
+    bounds: measureBounds(blocks),
   };
 }

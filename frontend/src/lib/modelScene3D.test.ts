@@ -4,8 +4,10 @@ import { makeFixtureIR, makeLargeIR, testTensor } from '../test/irFixtures';
 import {
   explodableModuleFor,
   layoutBranchScene3D,
+  layoutArchitectureScene,
   layoutExplodedModule,
   layoutModelScene3D,
+  layoutTensorFocusScene,
   layoutTensorScene3D,
   sceneNodeSize,
   tensorBoxSize,
@@ -151,5 +153,35 @@ describe('3D structure layout', () => {
     expect(layout.branchLaneCount ?? 0).toBeGreaterThan(1);
     expect(new Set(layout.nodes.map((item) => item.position[2])).size).toBeGreaterThan(1);
     expect(layout.bounds.span[2]).toBeGreaterThan(0);
+  });
+
+  it('collapses top-level stages into labeled volume blocks and stage links', () => {
+    const ir = makeFixtureIR();
+    const architecture = layoutArchitectureScene(ir);
+    expect(architecture.nodes.map((item) => item.stageLabel)).toEqual([
+      'Input',
+      'Transformer block',
+      'Output projection',
+      'Output',
+    ]);
+    expect(architecture.nodes[0].stageDetail).toBe('[batch, 3]');
+    expect(architecture.nodes[1].stageNodeCount).toBe(4);
+    expect(architecture.nodes[1].stageDetail).toContain('4 内部节点');
+    expect(architecture.nodes[1].size.width).toBeGreaterThan(architecture.nodes[0].size.width);
+    expect(architecture.edges.map((edge) => [edge.source, edge.target])).toEqual([
+      ['io:in', 'module:block'],
+      ['module:block', 'op:d'],
+      ['op:d', 'io:out'],
+    ]);
+  });
+
+  it('focuses Tensor mode on one selected node volume', () => {
+    const ir = makeFixtureIR();
+    const tensor = layoutTensorFocusScene(ir, 'op:b');
+    expect(tensor?.nodes.map((item) => item.node.id)).toEqual(['op:b']);
+    expect(tensor?.nodes).toHaveLength(1);
+    expect(tensor?.visibleTensorCount).toBe(1);
+    expect(tensor?.edges).toEqual([]);
+    expect(layoutTensorFocusScene(ir, null)).toBeNull();
   });
 });

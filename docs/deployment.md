@@ -140,7 +140,7 @@ done
 | ---------------------- | ------------------------------------------------------------------- |
 | `smoke.cjs`            | ONNX 上传 → 解析 → 3D/2D 探索 → 搜索/展开 → 删除与失败重试          |
 | `pytorch.cjs`          | PyTorch 代码 / 配置 / 权重导入 → 源码映射 → 版本切换 → 3D 交互      |
-| `three.cjs`            | Three.js 显隐、外观、选择、双击展开、2D ↔ 3D、相机操作              |
+| `three.cjs`            | 3D 阶段体积、图层、外观、阶段双击拆解、2D ↔ 3D、相机操作            |
 | `architectures.cjs`    | MoE 与多模态两个架构样例的 UI 导入与 3D 渲染                        |
 | `trace.cjs`            | 真实 Forward Hooks Trace → GSAP 播放 → 刷新后离线回放               |
 | `analysis.cjs`         | 参数核对 / Shape / 激活 / Embedding / Attention 热力图 / 报告下载   |

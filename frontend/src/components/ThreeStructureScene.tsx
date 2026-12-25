@@ -27,18 +27,18 @@ import {
   MAX_LAYER_SPACING,
   MIN_LAYER_SPACING,
   explodableModuleFor,
+  layoutArchitectureScene,
   layoutBranchScene3D,
   layoutExplodedModule,
   layoutModelScene3D,
-  layoutTensorScene3D,
+  layoutTensorFocusScene,
   type ModelSceneLayout,
   type SceneNodePlacement,
-  type SceneStagePlacement,
 } from '../lib/modelScene3D';
 import { getModelTrace, listModelTraces, toErrorMessage } from '../lib/api';
 import { formatCompactNumber, formatShape } from '../lib/format';
 import { moduleIds, visibleRepresentative } from '../lib/graph';
-import { orderedTopLevelNodes } from '../lib/modelInsight';
+import { defaultSelectionId, orderedTopLevelNodes } from '../lib/modelInsight';
 import { useFullscreenElement } from '../lib/useFullscreenElement';
 import type { FlowPlayback } from '../lib/useFlowPlayback';
 import { useWorkspaceStore } from '../stores/workspaceStore';
@@ -64,7 +64,7 @@ const SCENE_MODES: Array<{
   {
     id: 'architecture',
     label: '分层架构',
-    hint: '按执行阶段与层级深度铺开；体块大小随参数量放大',
+    hint: 'X 执行方向 · 阶段体积按层数与参数量放大 · 双击 Block 进入模块拆解',
   },
   {
     id: 'explode',
@@ -74,7 +74,7 @@ const SCENE_MODES: Array<{
   {
     id: 'tensor',
     label: 'Tensor 立体',
-    hint: '按输出张量的后三维缩放体块：宽=序列维，高=特征维，深=批维',
+    hint: '聚焦当前节点的输出张量：宽=序列维，高=特征维，深=批维',
   },
   {
     id: 'branch',
@@ -257,8 +257,15 @@ function createLabel(
   label.dataset.nodeId = placement.node.id;
   const name = document.createElement('span');
   name.className = 'scene3d-three__label-name';
-  name.textContent = placement.node.name;
+  name.textContent = placement.stageLabel ?? placement.node.name;
   label.append(name);
+  if (placement.stageDetail) {
+    const detail = document.createElement('small');
+    detail.className = 'scene3d-three__label-meta';
+    detail.dataset.labelMeta = 'stage';
+    detail.textContent = placement.stageDetail;
+    label.append(detail);
+  }
   if (showDimensions) {
     const shape = placement.node.outputs[0]?.shape ?? placement.node.inputs[0]?.shape;
     const dimensions = document.createElement('small');
@@ -271,13 +278,20 @@ function createLabel(
     const parameters = document.createElement('small');
     parameters.className = 'scene3d-three__label-meta';
     parameters.dataset.labelMeta = 'params';
-    parameters.textContent = `${formatCompactNumber(placement.node.parameters?.total ?? 0)} 参数`;
+    parameters.textContent = `${formatCompactNumber(
+      placement.stageParamTotal ?? placement.node.parameters?.total ?? 0,
+    )} 参数`;
     label.append(parameters);
   }
-  label.title = `${placement.node.name} · ${placement.node.op_type}`;
-  label.setAttribute('aria-label', `选择节点 ${placement.node.name}`);
+  label.title = placement.stageLabel
+    ? `${placement.stageLabel} · ${placement.stageDetail ?? ''} · 双击进入模块拆解`
+    : `${placement.node.name} · ${placement.node.op_type}`;
+  label.setAttribute(
+    'aria-label',
+    placement.stageLabel ? `选择阶段 ${placement.stageLabel}` : `选择节点 ${placement.node.name}`,
+  );
   label.style.setProperty('--node-color', color);
-  if (placement.node.kind === 'module') {
+  if (placement.node.kind === 'module' && !placement.stageLabel) {
     label.title += ' · 双击展开 / 收起';
   }
   label.addEventListener('click', (event) => {
@@ -301,74 +315,56 @@ function nodeColor(node: ModelNode, overrides: Record<string, string>): string {
   return overrides[node.id] ?? categoryMeta(node.category).color;
 }
 
-function addStageDeck(content: THREE.Group, stage: SceneStagePlacement, index: number): void {
-  const width = Math.max(2.4, stage.span[0] + 1.1);
-  const depth = Math.max(1.8, stage.span[2] + 1.0);
-  const y = stage.center[1] - stage.span[1] / 2 - 0.62;
-  const geometry = new THREE.BoxGeometry(width, 0.08, depth);
-  const mesh = new THREE.Mesh(
-    geometry,
-    new THREE.MeshBasicMaterial({
-      color: 0x3c9bff,
-      transparent: true,
-      opacity: 0.065,
-      depthWrite: false,
-    }),
-  );
-  mesh.position.set(stage.center[0], y, stage.center[2]);
-  content.add(mesh);
-  const outline = new THREE.LineSegments(
-    new THREE.EdgesGeometry(geometry),
-    new THREE.LineBasicMaterial({
-      color: 0x5bb8ff,
-      transparent: true,
-      opacity: 0.26,
-      depthWrite: false,
-    }),
-  );
-  outline.position.copy(mesh.position);
-  content.add(outline);
-  // Single-root stages already carry the node label. Only add a caption when
-  // it adds information (for example the repeated Transformer-block stack).
-  if (stage.rootIds.length > 1) {
-    const caption = document.createElement('span');
-    caption.className = 'scene3d-three__stage-label';
-    caption.textContent = `${String(index + 1).padStart(2, '0')} · ${stage.label}`;
-    caption.title = `阶段：${stage.label}`;
-    const label = new CSS2DObject(caption);
-    label.position.set(stage.center[0], y + 0.32, stage.center[2] + depth / 2);
-    content.add(label);
-  }
-}
-
 function addExplodeCore(content: THREE.Group, layout: ModelSceneLayout): void {
   if (!layout.focus) return;
-  const ringPoints = Array.from({ length: 64 }, (_, index) => {
-    const angle = (index / 64) * Math.PI * 2;
-    return new THREE.Vector3(Math.cos(angle) * 1.35, 0, Math.sin(angle) * 1.35);
-  });
-  ringPoints.push(ringPoints[0].clone());
-  const ring = new THREE.Line(
-    new THREE.BufferGeometry().setFromPoints(ringPoints),
+  const width = Math.max(2.4, layout.bounds.span[0] + 1.7);
+  const height = Math.max(2.2, layout.bounds.span[1] + 1.8);
+  const depth = Math.max(2.0, layout.bounds.span[2] + 1.6);
+  const frame = new THREE.LineSegments(
+    new THREE.EdgesGeometry(new THREE.BoxGeometry(width, height, depth)),
     new THREE.LineBasicMaterial({
       color: 0x66d9ff,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.4,
       depthWrite: false,
     }),
   );
-  ring.position.set(layout.bounds.center[0], layout.bounds.center[1], layout.bounds.center[2]);
-  content.add(ring);
+  frame.position.set(layout.bounds.center[0], layout.bounds.center[1], layout.bounds.center[2]);
+  content.add(frame);
   const caption = document.createElement('div');
   caption.className = 'scene3d-three__focus-label';
   caption.textContent = `拆解 · ${layout.focus.name}`;
   const label = new CSS2DObject(caption);
   label.position.set(
     layout.bounds.center[0],
-    layout.bounds.center[1] + 0.65,
+    layout.bounds.center[1] + height / 2 + 0.3,
     layout.bounds.center[2],
   );
   content.add(label);
+}
+
+function addTensorAxes(content: THREE.Group, placement: SceneNodePlacement): void {
+  const shape = placement.node.outputs[0]?.shape ?? placement.node.inputs[0]?.shape;
+  if (!shape || shape.length === 0) return;
+  const tail = shape.slice(-3).map((dimension) => String(dimension ?? '?'));
+  const labels =
+    tail.length >= 3
+      ? [`序列 ${tail[1]}`, `特征 ${tail[2]}`, `批次 ${tail[0]}`]
+      : tail.length === 2
+        ? [`长度 ${tail[1]}`, `批次 ${tail[0]}`]
+        : [`轴 ${tail[0]}`];
+  const addAxis = (text: string, x: number, y: number, z: number, className: string) => {
+    const element = document.createElement('span');
+    element.className = `scene3d-three__axis-label ${className}`;
+    element.textContent = text;
+    const axis = new CSS2DObject(element);
+    axis.position.set(x, y, z);
+    content.add(axis);
+  };
+  const { width, height, depth } = placement.size;
+  addAxis(labels[0], 0, -height / 2 - 0.62, depth / 2 + 0.3, 'is-x');
+  if (labels[1]) addAxis(labels[1], -width / 2 - 0.9, 0, 0, 'is-y');
+  if (labels[2]) addAxis(labels[2], width / 2 + 0.7, -height / 2 + 0.25, 0, 'is-z');
 }
 
 function formatTensorStat(value: number | null | undefined): string {
@@ -423,6 +419,10 @@ export function ThreeStructureScene({
       }),
     [ir, expandedModules, layerSpacing, hiddenRootIds],
   );
+  const architectureLayout = useMemo(
+    () => layoutArchitectureScene(ir, { layerSpacing, hiddenRootIds }),
+    [hiddenRootIds, ir, layerSpacing],
+  );
   const branchExpandedModules = useMemo(
     () =>
       ir.nodes.length <= MAX_THREE_NODES
@@ -451,12 +451,14 @@ export function ThreeStructureScene({
   const tensorLayout = useMemo(
     () =>
       sceneMode === 'tensor'
-        ? layoutTensorScene3D(ir, expandedModules, { layerSpacing, hiddenRootIds })
+        ? layoutTensorFocusScene(ir, selectedNodeId ?? defaultSelectionId(ir), { layerSpacing })
         : null,
-    [expandedModules, hiddenRootIds, ir, layerSpacing, sceneMode],
+    [ir, layerSpacing, sceneMode, selectedNodeId],
   );
-  const layout: ModelSceneLayout =
-    sceneMode === 'explode'
+  const useStageBlocks = !diff && (sceneMode === 'architecture' || sceneMode === 'execution');
+  const layout: ModelSceneLayout = useStageBlocks
+    ? architectureLayout
+    : sceneMode === 'explode'
       ? (explodeLayout ?? baseLayout)
       : sceneMode === 'tensor'
         ? (tensorLayout ?? baseLayout)
@@ -465,6 +467,11 @@ export function ThreeStructureScene({
           : baseLayout;
 
   const selectedNode = selectedNodeId ? byId.get(selectedNodeId) : undefined;
+  const selectedTopRootId = useMemo(() => {
+    let current = selectedNodeId ? byId.get(selectedNodeId) : undefined;
+    while (current?.parent_id) current = byId.get(current.parent_id);
+    return current?.id ?? null;
+  }, [byId, selectedNodeId]);
   const visibleEdgeDiff = useMemo(
     () => (diff ? projectVisibleEdgeStatus(ir, expandedModules, diff) : null),
     [diff, expandedModules, ir],
@@ -495,6 +502,13 @@ export function ThreeStructureScene({
     if (!byId.has(currentTraceEvent.node_id)) return null;
     return visibleRepresentative(currentTraceEvent.node_id, byId, expandedModules);
   }, [byId, currentTraceEvent, expandedModules, sceneMode]);
+  const traceStageRootId = useMemo(() => {
+    const nodeId = currentTraceEvent?.node_id;
+    if (sceneMode !== 'execution' || !nodeId) return null;
+    let current = byId.get(nodeId);
+    while (current?.parent_id) current = byId.get(current.parent_id);
+    return current?.id ?? null;
+  }, [byId, currentTraceEvent, sceneMode]);
   const selectedTensor = useMemo(() => {
     if (!selectedNode) return null;
     return (
@@ -513,6 +527,11 @@ export function ThreeStructureScene({
     }
     return null;
   }, [selectedNodeId, trace, traceEvents]);
+  const traceSample = selectedTraceObservation?.stats?.sample ?? [];
+  const traceSamplePeak = traceSample.reduce(
+    (peak, value) => Math.max(peak, Math.abs(value)),
+    1e-9,
+  );
 
   useEffect(() => {
     if (sceneMode !== 'execution' && sceneMode !== 'tensor') return;
@@ -815,6 +834,7 @@ export function ThreeStructureScene({
     const nodeGroups = new Map<string, THREE.Group>();
     const labelByNode = new Map<string, HTMLButtonElement>();
     runtime.hoveredNodeId = null;
+    const hotNodeIds = new Set<string>();
     const branchPointIds = new Set<string>();
     if (sceneMode === 'branch') {
       const outDegree = new Map<string, number>();
@@ -833,9 +853,16 @@ export function ThreeStructureScene({
           ? nodeColor(node, colorOverrides)
           : DIFF_STATUS_COLOR[diffStatus];
       const colorValue = new THREE.Color(color);
-      const selected = node.id === selectedNodeId;
-      const traceActive = node.id === traceHighlightId;
+      const stageBlock = Boolean(placement.stageRootIds);
+      const stageRootIds = placement.stageRootIds;
+      const selected = stageRootIds
+        ? selectedTopRootId !== null && stageRootIds.includes(selectedTopRootId)
+        : node.id === selectedNodeId;
+      const traceActive = stageRootIds
+        ? traceStageRootId !== null && stageRootIds.includes(traceStageRootId)
+        : node.id === traceHighlightId;
       const highlighted = selected || traceActive;
+      if (highlighted) hotNodeIds.add(node.id);
       const group = new THREE.Group();
       group.name = `node:${node.id}`;
       group.userData.nodeId = node.id;
@@ -850,12 +877,17 @@ export function ThreeStructureScene({
             ? 0.68
             : 0.48
           : diffStatus === 'unchanged'
-            ? 0.12
+            ? stageBlock
+              ? 0.22
+              : 0.12
             : 0.34,
         metalness: 0.3,
         roughness: 0.34,
         transparent: true,
-        opacity: Math.min(1, highlighted ? nodeOpacity + 0.22 : nodeOpacity),
+        opacity: Math.min(
+          1,
+          highlighted ? nodeOpacity + 0.22 : stageBlock ? nodeOpacity + 0.1 : nodeOpacity,
+        ),
         depthWrite: nodeOpacity > 0.72,
       });
       const mesh = new THREE.Mesh(geometry, material);
@@ -871,6 +903,31 @@ export function ThreeStructureScene({
         depthWrite: false,
       });
       group.add(new THREE.LineSegments(edgeGeometry, edgeMaterial));
+
+      if (placement.stageStackCount && placement.stageStackCount > 1) {
+        const sliceMaterial = new THREE.LineBasicMaterial({
+          color: colorValue.clone().lerp(new THREE.Color(0xffffff), 0.35),
+          transparent: true,
+          opacity: 0.3,
+          depthWrite: false,
+        });
+        for (let slice = 1; slice < placement.stageStackCount; slice += 1) {
+          const x = -size.width / 2 + (slice * size.width) / placement.stageStackCount;
+          const y = size.height / 2;
+          const d = size.depth / 2;
+          const loop = new THREE.Line(
+            new THREE.BufferGeometry().setFromPoints([
+              new THREE.Vector3(x, y, -d),
+              new THREE.Vector3(x, y, d),
+              new THREE.Vector3(x, -y, d),
+              new THREE.Vector3(x, -y, -d),
+              new THREE.Vector3(x, y, -d),
+            ]),
+            sliceMaterial,
+          );
+          group.add(loop);
+        }
+      }
 
       if (highlighted) {
         const haloGeometry = new THREE.EdgesGeometry(geometry);
@@ -893,9 +950,16 @@ export function ThreeStructureScene({
         color,
         () => useWorkspaceStore.getState().selectNode(node.id),
         () => {
-          shouldFitRef.current = true;
           useWorkspaceStore.getState().selectNode(node.id);
-          useWorkspaceStore.getState().toggleModule(node.id);
+          if (stageRootIds && sceneMode === 'architecture' && node.kind === 'module') {
+            shouldFitRef.current = true;
+            setPanel(null);
+            setTracePlaying(false);
+            setSceneMode('explode');
+          } else {
+            shouldFitRef.current = true;
+            useWorkspaceStore.getState().toggleModule(node.id);
+          }
         },
         showDimensions,
         showParams,
@@ -910,16 +974,17 @@ export function ThreeStructureScene({
       }
       if (traceActive) labelElement.classList.add('is-trace-active');
       if (branchPointIds.has(node.id)) labelElement.classList.add('is-branch-point');
+      if (stageRootIds) labelElement.classList.add('is-stage');
       content.add(group);
       nodeGroups.set(node.id, group);
       labelByNode.set(node.id, labelElement);
     }
     runtime.labelByNode = labelByNode;
 
-    if (sceneMode === 'architecture') {
-      layout.stages.forEach((stage, index) => addStageDeck(content, stage, index));
-    }
     if (sceneMode === 'explode' && layout.focus) addExplodeCore(content, layout);
+    if (sceneMode === 'tensor' && layout.nodes.length === 1) {
+      addTensorAxes(content, layout.nodes[0]);
+    }
 
     if (showEdges) {
       for (const edge of layout.edges) {
@@ -931,10 +996,7 @@ export function ThreeStructureScene({
           source,
           target,
           edge.id,
-          edge.source === selectedNodeId ||
-            edge.target === selectedNodeId ||
-            edge.source === traceHighlightId ||
-            edge.target === traceHighlightId,
+          hotNodeIds.has(edge.source) || hotNodeIds.has(edge.target),
           visibleEdgeDiff?.[edge.id] ?? 'unchanged',
         );
       }
@@ -954,6 +1016,8 @@ export function ThreeStructureScene({
     showEdges,
     showParams,
     sceneMode,
+    selectedTopRootId,
+    traceStageRootId,
     traceHighlightId,
     visibleEdgeDiff,
   ]);
@@ -965,15 +1029,21 @@ export function ThreeStructureScene({
   const tooManyNodes = layout.nodes.length > MAX_THREE_NODES;
   const tooManyRoots = rootNodes.length > 80;
   const activeMode = SCENE_MODES.find((mode) => mode.id === sceneMode) ?? SCENE_MODES[0];
+  const architectureInternalCount = layout.nodes.reduce(
+    (total, placement) => total + (placement.stageNodeCount ?? 0),
+    0,
+  );
   const modeSummary =
     sceneMode === 'architecture'
-      ? `${layout.nodes.length} 节点 · ${layout.layerCount} 执行级 · ${layout.depthCount} 深度层 · ${layout.stages.length} 阶段`
+      ? useStageBlocks
+        ? `${layout.nodes.length} 阶段 · ${architectureInternalCount} 内部节点 · ${layout.depthCount} 层结构`
+        : `${layout.nodes.length} 节点 · ${layout.layerCount} 执行级 · ${layout.depthCount} 深度层`
       : sceneMode === 'explode'
         ? layout.focus
           ? `${layout.focus.name} · ${layout.focus.childCount} 个子节点 · ${layout.edges.length} 条内部边`
           : '没有可拆解的模块'
         : sceneMode === 'tensor'
-          ? `${layout.visibleTensorCount ?? 0} 个 Tensor · ${layout.nodes.length} 个输出体块`
+          ? `${selectedTensor?.dtype ?? '—'} · ${formatShape(selectedTensor?.shape ?? null)} · 真实激活统计`
           : sceneMode === 'branch'
             ? `${layout.nodes.length} 节点 · ${layout.branchPointCount ?? 0} 分支点 · ${layout.branchLaneCount ?? 0} 条分支带`
             : traceLoading
@@ -987,6 +1057,10 @@ export function ThreeStructureScene({
     setSceneMode(nextMode);
     setPanel(null);
     setTracePlaying(false);
+    if (nextMode === 'tensor' && !selectedNodeId) {
+      const fallbackId = defaultSelectionId(ir);
+      if (fallbackId) useWorkspaceStore.getState().selectNode(fallbackId);
+    }
   }
 
   function showOverallLayout() {
@@ -1117,7 +1191,7 @@ export function ThreeStructureScene({
           </span>
           <strong>{modeSummary}</strong>
           <span>{activeMode.hint} · 拖动旋转 / 滚轮缩放 / 右键平移</span>
-          {sceneMode === 'architecture' && expandedAncestor && (
+          {!useStageBlocks && sceneMode === 'architecture' && expandedAncestor && (
             <button
               type="button"
               className="scene3d-three__up"
@@ -1125,6 +1199,15 @@ export function ThreeStructureScene({
               aria-label={`返回上层，收起 ${expandedAncestor.name}`}
             >
               ↑ 返回上层 · {expandedAncestor.name}
+            </button>
+          )}
+          {sceneMode !== 'architecture' && (
+            <button
+              type="button"
+              className="scene3d-three__up"
+              onClick={() => chooseSceneMode('architecture')}
+            >
+              ← 返回分层架构
             </button>
           )}
         </div>
@@ -1147,24 +1230,48 @@ export function ThreeStructureScene({
                   X 序列 · Y 特征 · Z 批维 · 对数缩放
                 </span>
                 {selectedTraceObservation?.stats ? (
-                  <dl>
-                    <div>
-                      <dt>mean</dt>
-                      <dd>{formatTensorStat(selectedTraceObservation.stats.mean)}</dd>
-                    </div>
-                    <div>
-                      <dt>std</dt>
-                      <dd>{formatTensorStat(selectedTraceObservation.stats.std)}</dd>
-                    </div>
-                    <div>
-                      <dt>min</dt>
-                      <dd>{formatTensorStat(selectedTraceObservation.stats.min)}</dd>
-                    </div>
-                    <div>
-                      <dt>max</dt>
-                      <dd>{formatTensorStat(selectedTraceObservation.stats.max)}</dd>
-                    </div>
-                  </dl>
+                  <>
+                    <dl>
+                      <div>
+                        <dt>mean</dt>
+                        <dd>{formatTensorStat(selectedTraceObservation.stats.mean)}</dd>
+                      </div>
+                      <div>
+                        <dt>std</dt>
+                        <dd>{formatTensorStat(selectedTraceObservation.stats.std)}</dd>
+                      </div>
+                      <div>
+                        <dt>min</dt>
+                        <dd>{formatTensorStat(selectedTraceObservation.stats.min)}</dd>
+                      </div>
+                      <div>
+                        <dt>max</dt>
+                        <dd>{formatTensorStat(selectedTraceObservation.stats.max)}</dd>
+                      </div>
+                    </dl>
+                    {traceSample.length > 0 && (
+                      <div className="scene3d-tensor-card__heatmap" aria-label="真实样本值色块">
+                        <span>真实样本切片 · {traceSample.length} values</span>
+                        <div>
+                          {traceSample.slice(0, 64).map((value, index) => {
+                            const strength = Math.min(1, Math.abs(value) / traceSamplePeak);
+                            return (
+                              <i
+                                key={`${index}-${value}`}
+                                title={`sample[${index}] = ${value}`}
+                                style={{
+                                  background:
+                                    value >= 0
+                                      ? `rgba(52, 202, 255, ${0.14 + strength * 0.76})`
+                                      : `rgba(255, 167, 80, ${0.14 + strength * 0.76})`,
+                                }}
+                              />
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </>
                 ) : (
                   <small>
                     {ir.framework !== 'pytorch'
