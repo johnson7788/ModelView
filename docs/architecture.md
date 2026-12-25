@@ -225,7 +225,7 @@ Embedding 向量、报告摘要与下载按钮。`docs/analysis-panel.png` 是 4
 ### 4.3 内置示例目录
 
 [backend/example_catalog.py](../backend/example_catalog.py) 是唯一的内置示例白名单：
-6 个 `ExampleSpec` 记录 slug、仓库内 `examples/<folder>`、显示名/版本、格式、描述、
+7 个 `ExampleSpec` 记录 slug、仓库内 `examples/<folder>`、显示名/版本、格式、描述、
 高亮标签和期望 `ModelSummary`。对外只暴露 slug，不接受任意路径。`GET /api/examples`
 返回目录、summary、`trace_supported`，并从 `ModelRecord` 查 `imported_model_id` /
 `imported_parse_status`。
@@ -235,8 +235,14 @@ Embedding 向量、报告摘要与下载按钮。`docs/analysis-panel.png` 是 4
 里的 model 文件或 PyTorch 的 model.py/config.json/weights.safetensors 复制到数据目录，
 计算 sha256、检查 `max_upload_bytes`，创建普通 `uploaded` 状态 `ModelRecord`。之后前端调用
 标准 `POST /parse` 并跳转工作区。删除该模型后同一 slug 可重新载入。前端 `ExampleShelf`
-（[ExampleShelf.tsx](../frontend/src/components/ExampleShelf.tsx)）显示六张卡片并调用这两
+（[ExampleShelf.tsx](../frontend/src/components/ExampleShelf.tsx)）显示七张卡片并调用这两
 个 API；已解析示例按钮改为「打开示例」。E2E `examples.cjs` 验证一键载入→解析→工作区。
+
+`examples/jepa_demo` 是第七个内置示例：动作条件 JEPA 世界模型，包含 `context_encoder`、
+冻结 EMA `target_encoder`（1,152 个参数）和 `JEPAPredictorBlock`。输入
+`context_pixels`、`target_pixels`、`actions`，返回预测潜表示与目标潜表示两个
+`[2, 4, 16]` 输出；22 个算子、4 个模块、26 条边、3,776 个参数。它是合成观测上的
+教学结构，不是预训练的世界模型权重。
 
 ## 5. 前端可见图算法
 

@@ -5,11 +5,11 @@ import pytest
 from backend.example_catalog import EXAMPLE_SPECS
 
 
-def test_examples_catalog_lists_six_builtins_before_any_import(client):
+def test_examples_catalog_lists_seven_builtins_before_any_import(client):
     response = client.get("/api/examples")
     assert response.status_code == 200
     body = response.json()
-    assert body["total"] == 6
+    assert body["total"] == 7
     assert [item["slug"] for item in body["items"]] == [
         "transformer-demo",
         "tinytext-v1",
@@ -17,6 +17,7 @@ def test_examples_catalog_lists_six_builtins_before_any_import(client):
         "moe-demo",
         "multimodal-demo",
         "tinytext-v2",
+        "jepa-demo",
     ]
     assert all(item["imported_model_id"] is None for item in body["items"])
     transformer = body["items"][0]
@@ -92,3 +93,43 @@ def test_unknown_example_slug_returns_stable_404(client):
     assert missing.status_code == 404
     assert missing.json()["error"]["code"] == "EXAMPLE_NOT_FOUND"
     assert client.get("/api/models").json()["total"] == 0
+
+
+def test_jepa_world_model_exposes_context_ema_target_and_action_predictor(client):
+    imported = client.post("/api/examples/jepa-demo/import")
+    assert imported.status_code == 200
+    assert client.post("/api/models/example-jepa-demo/parse").status_code == 202
+    parsed = client.get("/api/models/example-jepa-demo").json()
+    assert parsed["parse_status"] == "parsed", parsed["parse_error"]
+    assert parsed["summary"] == {
+        "node_count": 22,
+        "module_count": 4,
+        "edge_count": 26,
+        "parameter_count": 25,
+        "total_parameters": 3776,
+        "input_count": 3,
+        "output_count": 2,
+    }
+    ir = client.get("/api/models/example-jepa-demo/ir").json()
+    nodes = {node["id"]: node for node in ir["nodes"]}
+    paths = {node["name"]: node for node in ir["nodes"] if node["kind"] == "module"}
+    assert paths["context_encoder"]["op_type"] == "JEPAEncoder"
+    assert paths["target_encoder"]["op_type"] == "JEPAEncoder"
+    assert paths["predictor"]["op_type"] == "JEPAPredictorBlock"
+    assert paths["predictor"]["category"] == "block"
+    assert nodes["py:mod:target_encoder"]["parameters"]["trainable"] == 0
+    assert nodes["py:mod:context_encoder"]["parameters"]["trainable"] == 1152
+    assert nodes["py:mod:predictor"]["parameters"]["total"] == 1472
+    assert {tensor["shape"][-1] for tensor in ir["inputs"] if tensor["name"].endswith("_pixels")} == {8}
+    assert all(tensor["shape"] == [2, 4, 16] for tensor in ir["outputs"])
+
+    trace = client.post(
+        "/api/models/example-jepa-demo/trace",
+        json={"mode": "inference"},
+    )
+    assert trace.status_code == 201, trace.text
+    events = trace.json()["events"]
+    module_paths = [event["module_path"] for event in events]
+    assert module_paths.index("context_encoder") < module_paths.index("predictor")
+    assert module_paths.index("predictor") < module_paths.index("target_encoder")
+    assert {"context_encoder", "predictor", "target_encoder"} <= set(module_paths)

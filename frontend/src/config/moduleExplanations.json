@@ -357,6 +357,37 @@
       "cues": ["输入形状通常是带 batch 维的 [B, ...]"]
     },
     {
+      "opTypes": ["JEPAWorldModel"],
+      "label": "JEPAWorldModel · JEPA 世界模型",
+      "summary": "联合嵌入预测架构：上下文编码器、EMA 目标编码器与动作条件预测器组成潜空间世界模型。",
+      "role": "用当前观测的上下文 token 和动作预测下一观测的潜表示；目标是表示，而不是重建像素。",
+      "cues": [
+        "context_pixels 走在线编码器和预测器，target_pixels 只走冻结的目标编码器",
+        "预测与目标的形状相同，训练时用潜空间距离作为损失"
+      ]
+    },
+    {
+      "opTypes": ["JEPAEncoder"],
+      "label": "JEPAEncoder · JEPA 观测编码器",
+      "summary": "Conv2d 把图像切成 patch，flatten / transpose 成 token，再加位置编码并由 LayerNorm、Linear 投影。",
+      "role": "把原始观测映射到 latent token；context_encoder 与 EMA target_encoder 使用同一结构。",
+      "cues": ["patch_size 越小，latent token 数量越多"]
+    },
+    {
+      "opTypes": ["JEPAPredictorBlock"],
+      "label": "JEPAPredictorBlock · JEPA 潜空间预测器",
+      "summary": "将动作 Embedding 广播到上下文 token，经 LayerNorm、Linear、GELU FFN 与残差得到预测潜表示。",
+      "role": "在表示空间预测未来状态，不把预测解码回像素。",
+      "cues": ["核对动作 token 的广播维与输出 token 的形状"]
+    },
+    {
+      "opTypes": ["unsqueeze"],
+      "label": "unsqueeze · 插入长度为 1 的轴",
+      "summary": "在指定维度插入大小为 1 的维度，不复制也不删除元素，只改变形状。",
+      "role": "这里把动作嵌入从 [B, D] 变为 [B, 1, D]，以便广播到所有上下文 token。",
+      "cues": ["确认新轴位置；随后 add 会把 [B,1,D] 广播到 [B,N,D]"]
+    },
+    {
       "opTypes": ["Output"],
       "label": "Output · 模型输出",
       "summary": "计算图的输出边界，表示本次前向最终交出的张量。",

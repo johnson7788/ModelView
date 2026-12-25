@@ -52,6 +52,10 @@ const EXAMPLE_OP_TYPES = [
   'CrossModalAttentionFusion',
   'TextEncoder',
   'VisionEncoder',
+  'JEPAWorldModel',
+  'JEPAEncoder',
+  'JEPAPredictorBlock',
+  'unsqueeze',
 ];
 
 function normalized(opType: string): string {
@@ -72,7 +76,7 @@ describe('moduleExplanations', () => {
     expect(findModuleExplanation('onnx::Softmax')).toBe(explanation);
   });
 
-  it('covers every operator and module type used by the six bundled examples', () => {
+  it('covers every operator and module type used by the seven bundled examples', () => {
     const missing = EXAMPLE_OP_TYPES.filter((opType) => findModuleExplanation(opType) === null);
     expect(missing).toEqual([]);
   });

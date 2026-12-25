@@ -163,6 +163,25 @@ EXAMPLE_SPECS: tuple[ExampleSpec, ...] = (
             outputs=1,
         ),
     ),
+    ExampleSpec(
+        slug="jepa-demo",
+        folder="jepa_demo",
+        name="TinyJEPA World Model",
+        version="v1",
+        format="pytorch",
+        original_filename="model.py",
+        description="动作条件的 JEPA 世界模型：上下文编码器、冻结 EMA 目标编码器与潜空间预测器。",
+        highlights=("EMA 目标编码器", "潜空间预测", "3 输入 · 2 输出"),
+        summary=_summary(
+            nodes=22,
+            modules=4,
+            edges=26,
+            parameter_tensors=25,
+            parameters=3776,
+            inputs=3,
+            outputs=2,
+        ),
+    ),
 )
 
 EXAMPLE_BY_SLUG = {spec.slug: spec for spec in EXAMPLE_SPECS}

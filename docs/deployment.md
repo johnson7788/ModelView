@@ -39,7 +39,7 @@ pnpm dev
 `http://127.0.0.1:8000`。健康检查是 `GET /api/health`，交互式 OpenAPI 在 `/docs`。
 
 模型库顶部有 **内置示例模型** 区（Transformer Demo、TinyTextModel v1/v2、TinyAttention、
-TinyMoE、TinyMultimodal 六个）。它们是仓库 `examples/` 下的真实文件，无需网络下载：
+TinyMoE、TinyMultimodal、TinyJEPA World Model 七个）。它们是仓库 `examples/` 下的真实文件，无需网络下载：
 点击「载入并查看」后 `POST /api/examples/{slug}/import` 会复制到 `MODELVIEW_DATA_DIR` 并把
 状态写进 SQLite，随后走标准解析流程。确定性 id（`example-<slug>`）保证重复点击不重复建档，
 删除后可以再次载入。接口 `GET /api/examples` 返回目录与 `imported_model_id`。
@@ -145,7 +145,7 @@ done
 | `trace.cjs`            | 真实 Forward Hooks Trace → GSAP 播放 → 刷新后离线回放               |
 | `analysis.cjs`         | 参数核对 / Shape / 激活 / Embedding / Attention 热力图 / 报告下载   |
 | `compare.cjs`          | 同模型 v1/v2 对比、2D/3D 差异、SVG/PNG/JSON 导出、工作区恢复        |
-| `examples.cjs`         | 六个内置示例卡片、一键载入解析、工作区打开、已载入状态与幂等        |
+| `examples.cjs`         | 七个内置示例卡片、一键载入解析、工作区打开、已载入状态与幂等        |
 | `scene3d-explorer.cjs` | 3D 五模式控制栏、显示开关、拆解递进、Tensor 统计、分支与 Trace 步进 |
 
 `compare.cjs` 上传的是仓库自带的

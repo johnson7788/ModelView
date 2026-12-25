@@ -940,11 +940,11 @@ export function layoutArchitectureScene(
       flat?.label ??
       (kind === 'input'
         ? ir.inputs.length > 1
-          ? `Input · ${primary.name}`
+          ? primary.name
           : 'Input'
         : kind === 'output'
           ? ir.outputs.length > 1
-            ? `Output · ${primary.name}`
+            ? `Output ×${ir.outputs.length}`
             : 'Output'
           : kind === 'embedding' && group.length === 1
             ? 'Embedding'

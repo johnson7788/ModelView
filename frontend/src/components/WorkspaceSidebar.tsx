@@ -172,6 +172,14 @@ export function ModelInfoPanel({
   const inputShapeTitle = ir.inputs
     .map((tensor) => `${tensor.name}: ${formatShape(tensor.shape)}`)
     .join(' · ');
+  const outputShapeText = outputShape
+    ? ir.outputs.length > 1
+      ? `${ir.outputs.length} 个 · ${formatShape(outputShape.shape)}`
+      : formatShape(outputShape.shape)
+    : '—';
+  const outputShapeTitle = ir.outputs
+    .map((tensor) => `${tensor.name}: ${formatShape(tensor.shape)}`)
+    .join(' · ');
   const bundleRoles = artifacts
     .filter((artifact) => artifact.role !== 'model')
     .map((artifact) =>
@@ -250,7 +258,7 @@ export function ModelInfoPanel({
         </div>
         <div>
           <dt>输出形状</dt>
-          <dd title={outputShape?.name}>{formatShape(outputShape?.shape ?? null)}</dd>
+          <dd title={outputShapeTitle || outputShape?.name}>{outputShapeText}</dd>
         </div>
       </dl>
       <button type="button" className="model-info-details" onClick={onShowDetails}>

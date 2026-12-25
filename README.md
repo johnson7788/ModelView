@@ -39,7 +39,7 @@ Open the library URL printed by the script (usually http://127.0.0.1:5173/librar
 > [!IMPORTANT]
 > Only load trusted models. PyTorch imports run Python in a subprocess, which is not a security sandbox. Keep the service local. Uploads and traces default to `backend/data`.
 
-## Six examples, no downloads after setup
+## Seven examples, no downloads after setup
 
 | Example               | Try this                                                                                |
 | --------------------- | --------------------------------------------------------------------------------------- |
@@ -48,6 +48,13 @@ Open the library URL printed by the script (usually http://127.0.0.1:5173/librar
 | TinyAttention         | Run a trace in **动态演示** and inspect individual heads in **计算分析**.               |
 | TinyMoE               | Follow the router and four experts in **分支网络**.                                     |
 | TinyMultimodal        | Find where image and text inputs meet.                                                  |
+| TinyJEPA World Model  | Trace context → action-conditioned predictor → target; compare two latent outputs.      |
+
+The JEPA example is a synthetic teaching model, not a pretrained world-model backbone. Its
+context encoder and action-conditioned predictor are trainable, while the EMA target encoder is
+frozen. It returns two latent outputs rather than reconstructing pixels: [example notes](examples/jepa_demo/README.md).
+
+<p align="center"><img src="docs/jepa-world-model.png" alt="TinyJEPA World Model: context encoder, action-conditioned predictor and EMA target encoder" width="100%"></p>
 
 <table>
 <tr><td width="50%"><img src="docs/scene-explode.png" alt="Q K V"><br><b>Attention projections</b></td><td width="50%"><img src="docs/scene-tensor.png" alt="Tensor"><br><b>Tensor and sampled activations</b></td></tr>

@@ -67,7 +67,7 @@ export function ExampleShelf() {
           <p>不用准备文件：点一下就能载入、解析并打开。示例随项目内置，可反复载入。</p>
         </div>
         <span className="nv-example-shelf__hint">
-          <Sparkles size={13} /> {examples.length || 6} 个 · 无需上传
+          <Sparkles size={13} /> {examples.length || 7} 个 · 无需上传
         </span>
       </header>
 

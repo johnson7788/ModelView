@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Built-in examples acceptance: six cards appear on the library page, the
+ * Built-in examples acceptance: seven cards appear on the library page, the
  * shelf one-click loads + parses and navigates to a real workspace, imported
  * state is reflected, and reloading an example is idempotent.
  */
@@ -12,7 +12,7 @@ const { execFileSync } = require('child_process');
 const BASE_URL = (process.env.MODELVIEW_BASE_URL || 'http://127.0.0.1:5174').replace(/\/$/, '');
 const API_URL = (process.env.MODELVIEW_API_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
 const ROOT = path.resolve(__dirname, '../..');
-const EXAMPLE_IDS = ['example-transformer-demo', 'example-tinytext-v2'];
+const EXAMPLE_IDS = ['example-transformer-demo', 'example-tinytext-v2', 'example-jepa-demo'];
 
 function must(condition, message) {
   if (!condition) throw new Error(`Assertion failed: ${message}`);
@@ -69,7 +69,7 @@ async function main() {
 
     await page.goto(`${BASE_URL}/library`, { waitUntil: 'networkidle' });
     await page.waitForSelector('.nv-example-shelf');
-    await page.waitForFunction(() => document.querySelectorAll('.nv-example-card').length === 6);
+    await page.waitForFunction(() => document.querySelectorAll('.nv-example-card').length === 7);
     const slugs = await page.locator('.nv-example-card').evaluateAll((cards) =>
       cards.map((card) => card.getAttribute('data-example-slug')),
     );
@@ -82,6 +82,7 @@ async function main() {
           'moe-demo',
           'multimodal-demo',
           'tinytext-v2',
+          'jepa-demo',
         ]),
       'built-in example order mismatch',
     );
@@ -110,7 +111,7 @@ async function main() {
     must(entry?.imported_parse_status === 'parsed', 'imported parse status not reflected in catalog');
 
     await page.goto(`${BASE_URL}/library`, { waitUntil: 'networkidle' });
-    await page.waitForFunction(() => document.querySelectorAll('.nv-example-card').length === 6);
+    await page.waitForFunction(() => document.querySelectorAll('.nv-example-card').length === 7);
     const transformerAgain = page.locator('.nv-example-card[data-example-slug="transformer-demo"]');
     must(
       (await transformerAgain.getByRole('button').getAttribute('aria-label')).startsWith('打开示例'),
@@ -126,7 +127,7 @@ async function main() {
     must((await apiJson(`${API_URL}/api/models`)).total === 1, 'reopening an example created a duplicate record');
 
     await page.goto(`${BASE_URL}/library`, { waitUntil: 'networkidle' });
-    await page.waitForFunction(() => document.querySelectorAll('.nv-example-card').length === 6);
+    await page.waitForFunction(() => document.querySelectorAll('.nv-example-card').length === 7);
     const v2Card = page.locator('.nv-example-card[data-example-slug="tinytext-v2"]');
     must((await v2Card.innerText()).includes('TinyTextModel Demo'), 'v2 example missing');
     await v2Card.getByRole('button').click();
@@ -135,9 +136,40 @@ async function main() {
     const v2Record = await apiJson(`${API_URL}/api/models/example-tinytext-v2`);
     must(v2Record.parse_status === 'parsed' && v2Record.summary.total_parameters === 3864, 'v2 example parse mismatch');
     must((await apiJson(`${API_URL}/api/models`)).total === 2, 'second example launch state mismatch');
-    console.log('✓ built-in shelf lists six examples with metrics and highlight chips');
+    await page.goto(`${BASE_URL}/library`, { waitUntil: 'networkidle' });
+    await page.waitForFunction(() => document.querySelectorAll('.nv-example-card').length === 7);
+    const jepaCard = page.locator('.nv-example-card[data-example-slug="jepa-demo"]');
+    const jepaText = await jepaCard.innerText();
+    must(
+      jepaText.includes('TinyJEPA World Model') &&
+        jepaText.includes('EMA 目标编码器') &&
+        jepaText.includes('3 输入 · 2 输出'),
+      'JEPA example card missing',
+    );
+    await jepaCard.getByRole('button').click();
+    await page.waitForURL('**/models/example-jepa-demo');
+    await page.waitForSelector('.nv-studio-page', { timeout: 60000 });
+    const jepaRecord = await apiJson(`${API_URL}/api/models/example-jepa-demo`);
+    must(
+      jepaRecord.parse_status === 'parsed' && jepaRecord.summary.total_parameters === 3776,
+      'JEPA example parse mismatch',
+    );
+    must((await page.locator('.nv-studio-page').innerText()).includes('TinyJEPA World Model'), 'JEPA workspace did not open');
+    await page.waitForSelector('.scene3d--three canvas.scene3d-three__canvas');
+    await page.waitForFunction(() => document.querySelectorAll('.scene3d-three__label').length === 7);
+    const jepaLabels = await page.locator('.scene3d-three__label').allInnerTexts();
+    must(
+      ['context_encoder', 'predictor', 'target_encoder', 'Output ×2'].every((part) =>
+        jepaLabels.some((label) => label.includes(part)),
+      ),
+      'JEPA architecture labels missing',
+    );
+    const jepaInfo = await page.locator('.model-info-list').innerText();
+    must(jepaInfo.includes('3 个') && jepaInfo.includes('2 个'), 'JEPA multi-input/output summary missing');
+    console.log('✓ built-in shelf lists seven examples with metrics and highlight chips');
     console.log('✓ one click loads + parses Transformer Demo and opens its workspace');
     console.log('✓ imported state updates; reopening does not create duplicates; v2 example also opens');
+    console.log('✓ JEPA world-model example exposes EMA target encoder, predictor and dual latent outputs');
     must(consoleErrors.length === 0, `browser errors: ${consoleErrors.join(' | ')}`);
   } catch (error) {
     await page

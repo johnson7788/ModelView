@@ -39,7 +39,7 @@ uv sync --locked
 > [!IMPORTANT]
 > 仅导入可信模型。PyTorch 模型会在子进程中执行 Python 代码，子进程不提供安全沙箱。请在本机运行，避免将服务开放到公网。上传文件与执行记录默认保存在 `backend/data`。
 
-## 六个内置示例，无需另行下载
+## 七个内置示例，无需另行下载
 
 | 示例                   | 推荐操作                                                            |
 | ---------------------- | ------------------------------------------------------------------- |
@@ -48,6 +48,12 @@ uv sync --locked
 | TinyAttention          | 在「动态演示」运行前向 Trace，再到「计算分析」逐头查看注意力热图。  |
 | TinyMoE                | 切到「分支网络」，查看路由器、四个专家与汇合点。                    |
 | TinyMultimodal         | 沿图像和文本两条输入路径定位跨模态注意力。                          |
+| TinyJEPA World Model   | 查看上下文编码器、EMA 目标编码器与动作条件预测器，运行前向 Trace。  |
+
+JEPA 示例是合成观测上的教学模型，不是预训练世界模型权重。上下文编码器与动作条件预测器可训练，
+EMA 目标编码器冻结；模型输出两张潜表示而不是重建像素。详见 [示例说明](examples/jepa_demo/README.md)。
+
+<p align="center"><img src="docs/jepa-world-model.png" alt="TinyJEPA World Model：上下文编码器、动作条件预测器与 EMA 目标编码器" width="100%"></p>
 
 <table>
 <tr><td width="50%"><img src="docs/scene-explode.png" alt="Q K V"><br><b>注意力内部结构</b></td><td width="50%"><img src="docs/scene-tensor.png" alt="Tensor"><br><b>张量维度与激活样本</b></td></tr>

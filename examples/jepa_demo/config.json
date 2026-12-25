@@ -1,0 +1,8 @@
+{
+  "image_size": 8,
+  "patch_size": 4,
+  "in_channels": 3,
+  "embed_dim": 16,
+  "num_actions": 4,
+  "predictor_hidden_dim": 32
+}
