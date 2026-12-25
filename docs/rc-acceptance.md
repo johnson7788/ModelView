@@ -21,10 +21,10 @@ ResNet-50 与官方 BERT / T5 架构已完成有限验收；用户自有 Reactio
 ## 测试证据
 
 - 后端 `pytest`：**48 passed**（含 3 项可选真实架构测试、9 项内置示例测试；未安装可选依赖时真实架构 3 项 skip）。
-- 前端 `pnpm test`：**44 passed**，含 1000 / 5000 节点性能回归、uncertain 传播、union 端点、
-  节点解释词典匹配与示例 op_type 全覆盖、
+- 前端 `pnpm test`：**48 passed**，含 1000 / 5000 节点性能回归、uncertain 传播、union 端点、
+  节点解释词典匹配与示例 op_type 全覆盖、3D 层级深度 / 拆解 / Tensor / 分支布局、
   Worker threshold 与持久化测试。
-- `pnpm lint`、`typecheck`、`build` 通过。八套 E2E 与 `vite preview` 构建产物回归通过
+- `pnpm lint`、`typecheck`、`build` 通过。九套 E2E 与 `vite preview` 构建产物回归通过
   （compare E2E 更新为 18 条差异连接、4 条 uncertain 连接；展开/选中/导出/恢复全部保持）。
 - 真实架构测试可在安装可选依赖后复跑：`uv pip install transformers torchvision`
   （本次 `transformers 5.27.1`、`torchvision 0.29.2`、`torch 2.16.0`）。
@@ -73,5 +73,5 @@ uv pip install transformers torchvision   # optional real-model acceptance
 cd frontend && pnpm test && pnpm build
 ```
 
-八套端到端仍按 [deployment.md](deployment.md) 的顺序执行；真实模型测试在依赖缺失时会
+九套端到端仍按 [deployment.md](deployment.md) 的顺序执行；真实模型测试在依赖缺失时会
 `skip`，不会伪装成通过。

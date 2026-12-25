@@ -1,11 +1,21 @@
 import { describe, expect, it } from 'vitest';
 
-import { makeFixtureIR } from '../test/irFixtures';
-import { layoutModelScene3D } from './modelScene3D';
+import { makeFixtureIR, makeLargeIR, testTensor } from '../test/irFixtures';
+import {
+  explodableModuleFor,
+  layoutBranchScene3D,
+  layoutExplodedModule,
+  layoutModelScene3D,
+  layoutTensorScene3D,
+  sceneNodeSize,
+  tensorBoxSize,
+} from './modelScene3D';
 
 describe('3D structure layout', () => {
   it('lays out the visible graph along topological layers and module lanes', () => {
     const ir = makeFixtureIR();
+    const shallow = layoutModelScene3D(ir, { 'module:block': true });
+    expect(shallow.nodes.find((item) => item.node.id === 'module:attn')?.depth).toBe(1);
     const layout = layoutModelScene3D(ir, { 'module:block': true, 'module:attn': true });
     expect(layout.nodes.map((item) => item.node.id).sort()).toEqual(
       ['io:in', 'op:a', 'op:b', 'op:c', 'op:d', 'io:out'].sort(),
@@ -77,5 +87,69 @@ describe('3D structure layout', () => {
     expect(layers.get('module:attn')).toBe(1);
     expect(layers.get('op:c')).toBe(1);
     expect(layers.get('op:a')).toBeUndefined();
+  });
+
+  it('encodes hierarchy depth and repeated top-level stages in the architecture layout', () => {
+    const ir = makeFixtureIR();
+    const layout = layoutModelScene3D(ir, { 'module:block': true, 'module:attn': true });
+    const depth = new Map(layout.nodes.map((item) => [item.node.id, item.depth]));
+    expect(layout.depthCount).toBe(3);
+    expect(depth.get('io:in')).toBe(0);
+    expect(depth.get('op:a')).toBe(2);
+    expect(depth.get('op:c')).toBe(1);
+    expect(layout.stages.length).toBe(4);
+    expect(layout.stages.map((stage) => stage.label)).toContain('Transformer block');
+    expect(layout.stages[1].center[1]).toBeLessThan(layout.stages[0].center[1]);
+    // A parameter-heavy node gets a larger box than a parameter-less peer.
+    const heavy = ir.nodes.find((node) => node.id === 'op:a');
+    const light = ir.nodes.find((node) => node.id === 'op:b');
+    if (!heavy || !light) throw new Error('fixture nodes missing');
+    const before = sceneNodeSize(heavy).width;
+    heavy.parameters = { total: 1_000_000, trainable: null, weight_names: [] };
+    expect(sceneNodeSize(heavy).width).toBeGreaterThan(before);
+    expect(sceneNodeSize(heavy).width).toBeGreaterThan(sceneNodeSize(light).width);
+  });
+
+  it('explodes the selected module into its direct children and direct edges', () => {
+    const ir = makeFixtureIR();
+    const exploded = layoutExplodedModule(ir, 'module:attn');
+    expect(exploded?.focus).toMatchObject({
+      id: 'module:attn',
+      opType: 'Attention',
+      childCount: 2,
+    });
+    expect(exploded?.nodes.map((item) => item.node.id).sort()).toEqual(['op:a', 'op:b']);
+    expect(exploded?.edges).toHaveLength(1);
+    expect(new Set(exploded?.nodes.map((item) => item.position.join(','))).size).toBe(2);
+    expect(layoutExplodedModule(ir, 'op:a')).toBeNull();
+    expect(explodableModuleFor(ir, 'op:a')?.id).toBe('module:attn');
+    expect(explodableModuleFor(ir, null)?.id).toBe('module:block');
+  });
+
+  it('maps tensor shapes into scalable 3D volume boxes', () => {
+    const ir = makeFixtureIR();
+    const softmax = ir.nodes.find((node) => node.id === 'op:b');
+    const projection = ir.nodes.find((node) => node.id === 'op:d');
+    if (!softmax || !projection) throw new Error('fixture nodes missing');
+    softmax.outputs = [testTensor('probs', ['batch', 8, 8], 'activation')];
+    projection.outputs = [testTensor('y', ['batch', 8, 48], 'output')];
+    expect(tensorBoxSize(projection).height).toBeGreaterThan(tensorBoxSize(softmax).height);
+    const tensorLayout = layoutTensorScene3D(ir, {
+      'module:block': true,
+      'module:attn': true,
+    });
+    expect(tensorLayout.visibleTensorCount).toBe(5);
+    expect(tensorLayout.nodes.find((item) => item.node.id === 'op:d')?.size.height).toBeGreaterThan(
+      tensorLayout.nodes.find((item) => item.node.id === 'op:b')?.size.height ?? Infinity,
+    );
+  });
+
+  it('spreads branch lanes across Z and counts the fork nodes', () => {
+    const ir = makeLargeIR(2, 3);
+    const layout = layoutBranchScene3D(ir, {});
+    expect(layout.branchPointCount ?? 0).toBeGreaterThan(0);
+    expect(layout.branchLaneCount ?? 0).toBeGreaterThan(1);
+    expect(new Set(layout.nodes.map((item) => item.position[2])).size).toBeGreaterThan(1);
+    expect(layout.bounds.span[2]).toBeGreaterThan(0);
   });
 });

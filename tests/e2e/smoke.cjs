@@ -195,6 +195,16 @@ async function main() {
         attentionExplanationText.includes('看图提示'),
       'Attention explanation content missing',
     );
+    assert(
+      (await page.locator('[data-shape-context="true"]').innerText())
+        .replace(/\s+/g, ' ')
+        .includes('模型最终输出为 [batch, 8, 32]'),
+      'node-vs-model output shape context missing',
+    );
+    assert(
+      (await page.locator('.model-info-list').innerText()).includes('Block 层数'),
+      'model info block-count label missing',
+    );
     console.log('✓ neon workbench default: Three.js 3D scene with 17 nodes and structural playback');
 
     // The top-bar global search should also find module nodes while in a model workspace.

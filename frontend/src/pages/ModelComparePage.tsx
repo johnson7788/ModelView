@@ -582,7 +582,9 @@ export function ModelComparePage() {
                   <span>Δ (右 − 左)</span>
                 </div>
                 <div className="compare-metric-row">
-                  <span>层数</span>
+                  <span title="顶层 category=block 的模块数；无 Block 时取顶层模块数">
+                    Block 层数
+                  </span>
                   <b>{countLayers(pair.left)}</b>
                   <b>{countLayers(pair.right)}</b>
                   <em className={deltaClass(layerDelta)}>

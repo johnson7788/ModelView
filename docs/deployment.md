@@ -129,27 +129,28 @@ cd ..
 export MODELVIEW_BASE_URL=http://127.0.0.1:5174
 export MODELVIEW_API_URL=http://127.0.0.1:8000
 export PLAYWRIGHT_PATH="$HOME/.npm-global/lib/node_modules/playwright"
-for name in smoke pytorch three architectures trace analysis compare examples; do
+for name in smoke pytorch three architectures trace analysis compare examples scene3d-explorer; do
   node "tests/e2e/$name.cjs" || exit 1
 done
 ```
 
 顺序说明：
 
-| 脚本                | 覆盖路径                                                          |
-| ------------------- | ----------------------------------------------------------------- |
-| `smoke.cjs`         | ONNX 上传 → 解析 → 3D/2D 探索 → 搜索/展开 → 删除与失败重试        |
-| `pytorch.cjs`       | PyTorch 代码 / 配置 / 权重导入 → 源码映射 → 版本切换 → 3D 交互    |
-| `three.cjs`         | Three.js 显隐、外观、选择、双击展开、2D ↔ 3D、相机操作            |
-| `architectures.cjs` | MoE 与多模态两个架构样例的 UI 导入与 3D 渲染                      |
-| `trace.cjs`         | 真实 Forward Hooks Trace → GSAP 播放 → 刷新后离线回放             |
-| `analysis.cjs`      | 参数核对 / Shape / 激活 / Embedding / Attention 热力图 / 报告下载 |
-| `compare.cjs`       | 同模型 v1/v2 对比、2D/3D 差异、SVG/PNG/JSON 导出、工作区恢复      |
-| `examples.cjs`      | 六个内置示例卡片、一键载入解析、工作区打开、已载入状态与幂等      |
+| 脚本                   | 覆盖路径                                                            |
+| ---------------------- | ------------------------------------------------------------------- |
+| `smoke.cjs`            | ONNX 上传 → 解析 → 3D/2D 探索 → 搜索/展开 → 删除与失败重试          |
+| `pytorch.cjs`          | PyTorch 代码 / 配置 / 权重导入 → 源码映射 → 版本切换 → 3D 交互      |
+| `three.cjs`            | Three.js 显隐、外观、选择、双击展开、2D ↔ 3D、相机操作              |
+| `architectures.cjs`    | MoE 与多模态两个架构样例的 UI 导入与 3D 渲染                        |
+| `trace.cjs`            | 真实 Forward Hooks Trace → GSAP 播放 → 刷新后离线回放               |
+| `analysis.cjs`         | 参数核对 / Shape / 激活 / Embedding / Attention 热力图 / 报告下载   |
+| `compare.cjs`          | 同模型 v1/v2 对比、2D/3D 差异、SVG/PNG/JSON 导出、工作区恢复        |
+| `examples.cjs`         | 六个内置示例卡片、一键载入解析、工作区打开、已载入状态与幂等        |
+| `scene3d-explorer.cjs` | 3D 五模式控制栏、显示开关、拆解递进、Tensor 统计、分支与 Trace 步进 |
 
 `compare.cjs` 上传的是仓库自带的
 `examples/pytorch_demo` 与 `examples/compare_demo_v2`，所以不需要额外训练数据。
-2026-12-25 在空 `MODELVIEW_DATA_DIR`、空浏览器存储下按此顺序运行，八套脚本全部通过；
+2026-12-25 在空 `MODELVIEW_DATA_DIR`、空浏览器存储下按此顺序运行，九套脚本全部通过；
 另以 `pnpm build` 的 static `dist` + `vite preview` 对新构建做本机冷启动检查。
 
 ### 可选真实架构验收

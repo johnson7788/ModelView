@@ -192,6 +192,11 @@ export function NodeInspector({ ir, node, onSelect, onClose }: NodeInspectorProp
   const boundaryOutput =
     node.outputs[0] ??
     (node.kind === 'io' && node.io_role === 'output' ? node.inputs[0] : undefined);
+  const modelOutputShape = ir.outputs[0]?.shape ?? null;
+  const outputShapeDiffers =
+    Boolean(boundaryOutput) &&
+    modelOutputShape !== null &&
+    JSON.stringify(boundaryOutput?.shape ?? null) !== JSON.stringify(modelOutputShape);
   const parameterNames = node.parameters?.weight_names ?? [];
   const children = node.children
     .map((id) => byId.get(id))
@@ -306,6 +311,14 @@ export function NodeInspector({ ir, node, onSelect, onClose }: NodeInspectorProp
                 </dd>
               </div>
             </dl>
+
+            {outputShapeDiffers && modelOutputShape && (
+              <p className="detail-shape-context" data-shape-context="true">
+                <Info size={12} />
+                这里是当前节点自身的输出张量；模型最终输出为{' '}
+                <code>{formatShape(modelOutputShape)}</code>
+              </p>
+            )}
 
             <section
               className={`detail-explanation${explanation ? '' : ' is-empty'}`}

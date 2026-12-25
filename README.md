@@ -25,10 +25,13 @@
   和亮点标签；点击后自动导入、解析并打开工作区，已载入示例直接显示「打开示例」，不会重复建档。
 - **霓虹工作台**：参考图式的顶部导航、模型库 / 模型信息 / 结构树三栏、3D 结构舞台、
   模块详情、执行流程动画与参数分布统计。
-- **Three.js 3D 结构探索**：同一份 Model IR 以「拓扑层 × 顶层模块分组」布置在三维空间；
-  OrbitControls 支持旋转、缩放、平移，初始投影适配整个模型。可调层间距、节点透明度与
-  选中节点颜色，按顶层图层显示/隐藏、开关有向连接线；双击模块展开，「返回上层」收起，
-  2D ↔ 3D 切换保留选中节点与展开状态。无 WebGL 时回退到 CSS 霓虹结构概览。
+- **3D 探索工作台**：3D 控制栏可在「分层架构 / 模块拆解 / Tensor 立体 / 分支网络 /
+  动态计算」五种空间表达间切换。分层架构把模块嵌套深度压到 Y 轴、顶层阶段放在地板牌上，
+  体块体积按参数量对数放大；拆解模式按执行顺序把当前模块的直接子节点排成 3D 环；Tensor
+  模式按输出 shape 缩放体块并显示真实激活均值/方差；分支模式沿 Z 轴分出 lane、金色标出
+  分叉点；动态计算读取真实 Trace 逐步高亮当前节点和输入输出 shape。支持整体布局 / 展开全部 /
+  折叠全部 / 隐藏连接 / 显示维度 / 显示参数 / 重置视角，OrbitControls 旋转缩放平移与
+  2D ↔ 3D 选中、展开状态同步保持不变。详见 [docs/scene3d-explorer.md](docs/scene3d-explorer.md)。
 - **可信的解析链路**：ONNX 在独立子进程中解析；上传的 Python 只在专门的 worker 子进程导入，
   API 进程从不执行它，`.pt` 仅经 `torch.load(weights_only=True)` 读取 state_dict。
 - **PyTorch FX + 模块树**：从 `named_modules()` 保留自定义模块层级，用 FX 节点连接数据流，
@@ -86,7 +89,7 @@
 
 ![PyTorch 源码映射：encoder.attention.q_proj 对应 model.py 第 19 行](docs/pytorch-source-map.png)
 
-![Three.js 3D 结构：17 个可见节点、15 层拓扑带与模块分组](docs/model-workspace-3d-threejs.png)
+![3D 分层架构：阶段地板、模块层级深度与 3D 视图控制栏](docs/model-workspace-3d-threejs.png)
 
 ![动态演示：真实 Forward Trace、GSAP 时间轴与本次调用的真实输入输出](docs/trace-playback.png)
 
@@ -148,7 +151,7 @@ TinyTextModel v1/v2、TinyAttention、TinyMoE、TinyMultimodal）；以下手动
 名称可填 `Transformer Demo`，然后点击「上传并开始解析」。解析完成后点击「打开结构」：
 
 1. 默认进入 **Three.js 3D 结构**：Block 1 已展开、Attention 自动选中，HUD 显示
-   「17 节点 · 15 层 · 6 分组」，右侧是模块详情、底部是「结构演示」流程与参数分布。
+   「17 节点 · 15 执行级 · 2 深度层 · 5 阶段」，右侧是模块详情、底部是「结构演示」流程与参数分布。
    「图层显示 / 外观设置」按钮可控制按顶层图层显示隐藏、层间距（3–9）、节点透明度、颜色与
    有向连接线；场景支持拖动旋转、滚轮缩放、右键平移、重置视角与全屏。
 2. 点击上方 **2D 结构图**：会聚焦当前选中的 Attention（可见 17 个节点）；
@@ -379,7 +382,9 @@ pnpm build
 [tests/e2e/trace.cjs](tests/e2e/trace.cjs)（真实前向 Trace、GSAP 回放、刷新后离线回放）、
 [tests/e2e/analysis.cjs](tests/e2e/analysis.cjs)（V0.6 参数 / FLOPs / Attention / 报告下载）与
 [tests/e2e/compare.cjs](tests/e2e/compare.cjs)（V0.7/V1.0 版本对比、2D/3D 差异、导出与恢复）、
-[tests/e2e/examples.cjs](tests/e2e/examples.cjs)（六个内置示例的一键载入、解析与幂等）。
+[tests/e2e/examples.cjs](tests/e2e/examples.cjs)（六个内置示例的一键载入、解析与幂等）与
+[tests/e2e/scene3d-explorer.cjs](tests/e2e/scene3d-explorer.cjs)（3D 五模式、显示开关、
+拆解、Tensor 激活统计、分支与真实 Trace 步进）。
 它们需要本机已安装 Playwright 和 Chromium；无头模式脚本会启用 SwiftShader WebGL：
 
 ```bash
@@ -394,6 +399,7 @@ node tests/e2e/trace.cjs
 node tests/e2e/analysis.cjs
 node tests/e2e/compare.cjs
 node tests/e2e/examples.cjs
+node tests/e2e/scene3d-explorer.cjs
 ```
 
 ## 配置

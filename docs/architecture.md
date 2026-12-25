@@ -299,10 +299,25 @@ V0.3 另行加入 Three.js（`three@0.162`）用于交互式 3D 场景。
 [`ThreeStructureScene.tsx`](../frontend/src/components/ThreeStructureScene.tsx) 共用同一份
 Model IR、`getVisibleNodeIds` 和 `buildVisibleEdges` —— 2D 与 3D 的可见性规则完全一致。
 
-- **独立 3D 布局**：对可见图做最长路径分层，x 轴 = 拓扑层 × `layerSpacing`；z 轴 = 顶层节点
-  （展开模块的子树共享其顶层根的分组带）；同一「分组 × 层」的兄弟节点沿 y 排开。
-  x 轴层间距可在 3–9 间调整；无边的 module-tree fallback 按层级深度分层而不会堆叠。
-  `hiddenRootIds` 会删掉整个顶层根的子树与相关边。
+- **分层架构布局**：对可见图做最长路径分层，x 轴 = 拓扑层 × `layerSpacing`；y 轴 = 节点
+  到顶层根的祖先链深度 × `4.2`（子节点向下分层），同一层的兄弟再沿 y 分开；z 轴 = 顶层
+  节点的阶段带。顶层相邻同名同 op_type 的模块合成一个阶段（如 `Transformer block ×2`），
+  并在 3D 中画地板与 stage label（单根阶段不重复文字）。`sceneNodeSize` 用
+  `1 + min(0.75, log10(params+1) × 0.1)` 按参数量对数放大体块。x 轴层间距可在 3–9 间调整；
+  无边的 module-tree fallback 按层级深度分层而不会堆叠；`hiddenRootIds` 删除整个顶层子树。
+- **3D 视图控制栏（3D Explorer）**：五个模式都消费同一个 ModelIR，不是五份数据——
+  `architecture`（上述分层）、`explode`（`layoutExplodedModule`：只取选中模块的直接
+  子节点与直接边，按执行顺序排成半径递增的 3D 环，中心拆解环标记目标）、`tensor`
+  （`layoutTensorScene3D`：输出张量后三维映射为宽=序列、高=特征、深=批，取对数缩放；
+  选中节点的 shape/dtype 与最近 Trace 的 mean/std/min/max 显示在 Tensor 卡片）、
+  `branch`（`layoutBranchScene3D`：≤500 节点时用全展开 leaves，X=rank，Z=lane×3.4；
+  分叉分配给后继不同 lane，单路径继承、汇合取均值；分叉点标签金色标出）、
+  `execution`（列 `GET /traces` 最新真实 Trace 后按 sequence 高亮可见代表节点，底部
+  step / play / pause / range；没有 Trace 或 ONNX 只看静态结构）。`depthCount`、`stages`、
+  `branchPointCount` 等属 `layoutModelScene3D.ts` 的纯函数输出，详见
+  [scene3d-explorer.md](scene3d-explorer.md)。控制栏还有共用的「整体布局 / 展开全部 /
+  折叠全部 / 隐藏连接 / 显示维度 / 显示参数 / 重置视角」；「显示维度 / 参数」把真实
+  shape 与参数量写进 CSS2D label。
 - **相机与画幅**：`PerspectiveCamera(42°)` 初始位置通过投影八个 AABB 角点、迭代居中并
   缩放距离，使当前全部节点落入 NDC [-0.9, 0.9] 并留出边距。`ResizeObserver` 更新渲染器与相机
   aspect；只有布局（展开/显隐/层距）变化或点击「重置视角」才重新 fit，选中/样式变化保留视角。

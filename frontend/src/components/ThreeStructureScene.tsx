@@ -1,4 +1,15 @@
-import { Check, Layers, Maximize2, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Layers,
+  Maximize2,
+  Minimize2,
+  Pause,
+  Play,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -15,14 +26,24 @@ import {
   DEFAULT_LAYER_SPACING,
   MAX_LAYER_SPACING,
   MIN_LAYER_SPACING,
+  explodableModuleFor,
+  layoutBranchScene3D,
+  layoutExplodedModule,
   layoutModelScene3D,
+  layoutTensorScene3D,
   type ModelSceneLayout,
   type SceneNodePlacement,
+  type SceneStagePlacement,
 } from '../lib/modelScene3D';
+import { getModelTrace, listModelTraces, toErrorMessage } from '../lib/api';
+import { formatCompactNumber, formatShape } from '../lib/format';
+import { moduleIds, visibleRepresentative } from '../lib/graph';
 import { orderedTopLevelNodes } from '../lib/modelInsight';
+import { useFullscreenElement } from '../lib/useFullscreenElement';
 import type { FlowPlayback } from '../lib/useFlowPlayback';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import type { ModelIR, ModelNode } from '../types/model';
+import type { TraceRun, TraceTensor } from '../types/trace';
 import { ScenePlaybackBar, StructureScene3D as CssStructureScene3D } from './StructureScene3D';
 
 interface ThreeStructureSceneProps {
@@ -33,6 +54,39 @@ interface ThreeStructureSceneProps {
 }
 
 type ScenePanel = 'layers' | 'appearance' | null;
+type SceneMode = 'architecture' | 'explode' | 'tensor' | 'branch' | 'execution';
+
+const SCENE_MODES: Array<{
+  id: SceneMode;
+  label: string;
+  hint: string;
+}> = [
+  {
+    id: 'architecture',
+    label: '分层架构',
+    hint: '按执行阶段与层级深度铺开；体块大小随参数量放大',
+  },
+  {
+    id: 'explode',
+    label: '模块拆解',
+    hint: '把选中模块的直接子节点向 3D 空间拆开',
+  },
+  {
+    id: 'tensor',
+    label: 'Tensor 立体',
+    hint: '按输出张量的后三维缩放体块：宽=序列维，高=特征维，深=批维',
+  },
+  {
+    id: 'branch',
+    label: '分支网络',
+    hint: '沿执行方向铺开，同一分支点的多条路径沿 Z 轴展开',
+  },
+  {
+    id: 'execution',
+    label: '动态计算',
+    hint: '读取真实 Trace，逐步高亮当前执行节点与张量摘要',
+  },
+];
 
 interface ThreeRuntime {
   renderer: THREE.WebGLRenderer;
@@ -186,6 +240,8 @@ function createLabel(
   color: string,
   onSelect: () => void,
   onToggle: () => void,
+  showDimensions: boolean,
+  showParams: boolean,
 ): HTMLButtonElement {
   const label = document.createElement('button');
   label.type = 'button';
@@ -199,7 +255,25 @@ function createLabel(
   );
   if (placement.node.parent_id === null) label.classList.add('is-root');
   label.dataset.nodeId = placement.node.id;
-  label.textContent = placement.node.name;
+  const name = document.createElement('span');
+  name.className = 'scene3d-three__label-name';
+  name.textContent = placement.node.name;
+  label.append(name);
+  if (showDimensions) {
+    const shape = placement.node.outputs[0]?.shape ?? placement.node.inputs[0]?.shape;
+    const dimensions = document.createElement('small');
+    dimensions.className = 'scene3d-three__label-meta';
+    dimensions.dataset.labelMeta = 'dimensions';
+    dimensions.textContent = shape ? formatShape(shape) : 'shape —';
+    label.append(dimensions);
+  }
+  if (showParams) {
+    const parameters = document.createElement('small');
+    parameters.className = 'scene3d-three__label-meta';
+    parameters.dataset.labelMeta = 'params';
+    parameters.textContent = `${formatCompactNumber(placement.node.parameters?.total ?? 0)} 参数`;
+    label.append(parameters);
+  }
   label.title = `${placement.node.name} · ${placement.node.op_type}`;
   label.setAttribute('aria-label', `选择节点 ${placement.node.name}`);
   label.style.setProperty('--node-color', color);
@@ -227,6 +301,84 @@ function nodeColor(node: ModelNode, overrides: Record<string, string>): string {
   return overrides[node.id] ?? categoryMeta(node.category).color;
 }
 
+function addStageDeck(content: THREE.Group, stage: SceneStagePlacement, index: number): void {
+  const width = Math.max(2.4, stage.span[0] + 1.1);
+  const depth = Math.max(1.8, stage.span[2] + 1.0);
+  const y = stage.center[1] - stage.span[1] / 2 - 0.62;
+  const geometry = new THREE.BoxGeometry(width, 0.08, depth);
+  const mesh = new THREE.Mesh(
+    geometry,
+    new THREE.MeshBasicMaterial({
+      color: 0x3c9bff,
+      transparent: true,
+      opacity: 0.065,
+      depthWrite: false,
+    }),
+  );
+  mesh.position.set(stage.center[0], y, stage.center[2]);
+  content.add(mesh);
+  const outline = new THREE.LineSegments(
+    new THREE.EdgesGeometry(geometry),
+    new THREE.LineBasicMaterial({
+      color: 0x5bb8ff,
+      transparent: true,
+      opacity: 0.26,
+      depthWrite: false,
+    }),
+  );
+  outline.position.copy(mesh.position);
+  content.add(outline);
+  // Single-root stages already carry the node label. Only add a caption when
+  // it adds information (for example the repeated Transformer-block stack).
+  if (stage.rootIds.length > 1) {
+    const caption = document.createElement('span');
+    caption.className = 'scene3d-three__stage-label';
+    caption.textContent = `${String(index + 1).padStart(2, '0')} · ${stage.label}`;
+    caption.title = `阶段：${stage.label}`;
+    const label = new CSS2DObject(caption);
+    label.position.set(stage.center[0], y + 0.32, stage.center[2] + depth / 2);
+    content.add(label);
+  }
+}
+
+function addExplodeCore(content: THREE.Group, layout: ModelSceneLayout): void {
+  if (!layout.focus) return;
+  const ringPoints = Array.from({ length: 64 }, (_, index) => {
+    const angle = (index / 64) * Math.PI * 2;
+    return new THREE.Vector3(Math.cos(angle) * 1.35, 0, Math.sin(angle) * 1.35);
+  });
+  ringPoints.push(ringPoints[0].clone());
+  const ring = new THREE.Line(
+    new THREE.BufferGeometry().setFromPoints(ringPoints),
+    new THREE.LineBasicMaterial({
+      color: 0x66d9ff,
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+    }),
+  );
+  ring.position.set(layout.bounds.center[0], layout.bounds.center[1], layout.bounds.center[2]);
+  content.add(ring);
+  const caption = document.createElement('div');
+  caption.className = 'scene3d-three__focus-label';
+  caption.textContent = `拆解 · ${layout.focus.name}`;
+  const label = new CSS2DObject(caption);
+  label.position.set(
+    layout.bounds.center[0],
+    layout.bounds.center[1] + 0.65,
+    layout.bounds.center[2],
+  );
+  content.add(label);
+}
+
+function formatTensorStat(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return '—';
+  if (Math.abs(value) >= 1000 || (Math.abs(value) > 0 && Math.abs(value) < 0.001)) {
+    return value.toExponential(2);
+  }
+  return Number(value.toFixed(3)).toString();
+}
+
 export function ThreeStructureScene({
   ir,
   playback,
@@ -239,19 +391,31 @@ export function ThreeStructureScene({
   const rootNodes = useMemo(() => orderedTopLevelNodes(ir), [ir]);
 
   const [panel, setPanel] = useState<ScenePanel>(null);
+  const [sceneMode, setSceneMode] = useState<SceneMode>('architecture');
+  const [showDimensions, setShowDimensions] = useState(false);
+  const [showParams, setShowParams] = useState(false);
   const [hiddenRootIds, setHiddenRootIds] = useState<Set<string>>(() => new Set());
   const [layerSpacing, setLayerSpacing] = useState(DEFAULT_LAYER_SPACING);
   const [nodeOpacity, setNodeOpacity] = useState(0.56);
   const [showEdges, setShowEdges] = useState(true);
   const [colorOverrides, setColorOverrides] = useState<Record<string, string>>({});
   const [webglFailed, setWebglFailed] = useState(false);
+  const [trace, setTrace] = useState<TraceRun | null>(null);
+  const [traceLoading, setTraceLoading] = useState(false);
+  const [traceError, setTraceError] = useState<string | null>(null);
+  const [traceIndex, setTraceIndex] = useState(0);
+  const [tracePlaying, setTracePlaying] = useState(false);
 
   const hostRef = useRef<HTMLDivElement>(null);
-  const sceneRootRef = useRef<HTMLDivElement>(null);
+  const {
+    ref: sceneRootRef,
+    isFullscreen,
+    toggleFullscreen,
+  } = useFullscreenElement<HTMLDivElement>();
   const runtimeRef = useRef<ThreeRuntime | null>(null);
   const shouldFitRef = useRef(true);
 
-  const layout = useMemo(
+  const baseLayout = useMemo(
     () =>
       layoutModelScene3D(ir, expandedModules, {
         layerSpacing,
@@ -259,6 +423,46 @@ export function ThreeStructureScene({
       }),
     [ir, expandedModules, layerSpacing, hiddenRootIds],
   );
+  const branchExpandedModules = useMemo(
+    () =>
+      ir.nodes.length <= MAX_THREE_NODES
+        ? Object.fromEntries(moduleIds(ir).map((id) => [id, true]))
+        : expandedModules,
+    [expandedModules, ir],
+  );
+  const branchLayout = useMemo(
+    () =>
+      sceneMode === 'branch'
+        ? layoutBranchScene3D(ir, branchExpandedModules, { layerSpacing, hiddenRootIds })
+        : null,
+    [branchExpandedModules, hiddenRootIds, ir, layerSpacing, sceneMode],
+  );
+  const explodeTarget = useMemo(
+    () => (sceneMode === 'explode' ? explodableModuleFor(ir, selectedNodeId ?? null) : null),
+    [ir, sceneMode, selectedNodeId],
+  );
+  const explodeLayout = useMemo(
+    () =>
+      sceneMode === 'explode'
+        ? layoutExplodedModule(ir, explodeTarget?.id ?? null, { layerSpacing })
+        : null,
+    [explodeTarget?.id, ir, layerSpacing, sceneMode],
+  );
+  const tensorLayout = useMemo(
+    () =>
+      sceneMode === 'tensor'
+        ? layoutTensorScene3D(ir, expandedModules, { layerSpacing, hiddenRootIds })
+        : null,
+    [expandedModules, hiddenRootIds, ir, layerSpacing, sceneMode],
+  );
+  const layout: ModelSceneLayout =
+    sceneMode === 'explode'
+      ? (explodeLayout ?? baseLayout)
+      : sceneMode === 'tensor'
+        ? (tensorLayout ?? baseLayout)
+        : sceneMode === 'branch'
+          ? (branchLayout ?? baseLayout)
+          : baseLayout;
 
   const selectedNode = selectedNodeId ? byId.get(selectedNodeId) : undefined;
   const visibleEdgeDiff = useMemo(
@@ -281,6 +485,83 @@ export function ThreeStructureScene({
     }
     return null;
   }, [byId, expandedModules, selectedNodeId]);
+  const traceEvents = useMemo(
+    () => (trace ? [...trace.events].sort((left, right) => left.sequence - right.sequence) : []),
+    [trace],
+  );
+  const currentTraceEvent = sceneMode === 'execution' ? (traceEvents[traceIndex] ?? null) : null;
+  const traceHighlightId = useMemo(() => {
+    if (sceneMode !== 'execution' || !currentTraceEvent?.node_id) return null;
+    if (!byId.has(currentTraceEvent.node_id)) return null;
+    return visibleRepresentative(currentTraceEvent.node_id, byId, expandedModules);
+  }, [byId, currentTraceEvent, expandedModules, sceneMode]);
+  const selectedTensor = useMemo(() => {
+    if (!selectedNode) return null;
+    return (
+      selectedNode.outputs.find((tensor) => tensor.role !== 'parameter') ??
+      selectedNode.outputs[0] ??
+      selectedNode.inputs.find((tensor) => tensor.role !== 'parameter') ??
+      selectedNode.inputs[0] ??
+      null
+    );
+  }, [selectedNode]);
+  const selectedTraceObservation = useMemo<TraceTensor | null>(() => {
+    if (!trace || !selectedNodeId) return null;
+    for (let index = traceEvents.length - 1; index >= 0; index -= 1) {
+      const event = traceEvents[index];
+      if (event.node_id === selectedNodeId && event.outputs[0]) return event.outputs[0];
+    }
+    return null;
+  }, [selectedNodeId, trace, traceEvents]);
+
+  useEffect(() => {
+    if (sceneMode !== 'execution' && sceneMode !== 'tensor') return;
+    let cancelled = false;
+    async function loadLatestTrace() {
+      setTraceLoading(true);
+      setTraceError(null);
+      setTraceIndex(0);
+      setTracePlaying(false);
+      try {
+        const listing = await listModelTraces(ir.model_id);
+        if (cancelled) return;
+        if (listing.items.length === 0) {
+          setTrace(null);
+          return;
+        }
+        const loaded = await getModelTrace(ir.model_id, listing.items[0].id);
+        if (cancelled) return;
+        setTrace(loaded);
+      } catch (caught) {
+        if (!cancelled) setTraceError(toErrorMessage(caught));
+      } finally {
+        if (!cancelled) setTraceLoading(false);
+      }
+    }
+    void loadLatestTrace();
+    return () => {
+      cancelled = true;
+    };
+  }, [ir.model_id, sceneMode]);
+
+  useEffect(() => {
+    if (sceneMode !== 'execution' || !tracePlaying || traceEvents.length < 2) return;
+    if (traceIndex >= traceEvents.length - 1) {
+      const timer = window.setTimeout(() => setTracePlaying(false), 0);
+      return () => window.clearTimeout(timer);
+    }
+    const timer = window.setTimeout(() => {
+      setTraceIndex((current) => Math.min(traceEvents.length - 1, current + 1));
+    }, 720);
+    return () => window.clearTimeout(timer);
+  }, [sceneMode, traceEvents.length, traceIndex, tracePlaying]);
+
+  useEffect(() => {
+    if (sceneMode !== 'execution' || !currentTraceEvent?.node_id) return;
+    if (byId.has(currentTraceEvent.node_id)) {
+      useWorkspaceStore.getState().selectNode(currentTraceEvent.node_id);
+    }
+  }, [byId, currentTraceEvent, sceneMode]);
 
   // One WebGL scene/camera/controls instance lives for the life of this view.
   // It is created before the layout effect below so state changes can rebuild
@@ -534,6 +815,16 @@ export function ThreeStructureScene({
     const nodeGroups = new Map<string, THREE.Group>();
     const labelByNode = new Map<string, HTMLButtonElement>();
     runtime.hoveredNodeId = null;
+    const branchPointIds = new Set<string>();
+    if (sceneMode === 'branch') {
+      const outDegree = new Map<string, number>();
+      for (const edge of layout.edges) {
+        outDegree.set(edge.source, (outDegree.get(edge.source) ?? 0) + 1);
+      }
+      for (const [nodeId, degree] of outDegree) {
+        if (degree > 1) branchPointIds.add(nodeId);
+      }
+    }
     for (const placement of layout.nodes) {
       const { node, position, size } = placement;
       const diffStatus = diff?.nodeStatus[node.id] ?? 'unchanged';
@@ -543,6 +834,8 @@ export function ThreeStructureScene({
           : DIFF_STATUS_COLOR[diffStatus];
       const colorValue = new THREE.Color(color);
       const selected = node.id === selectedNodeId;
+      const traceActive = node.id === traceHighlightId;
+      const highlighted = selected || traceActive;
       const group = new THREE.Group();
       group.name = `node:${node.id}`;
       group.userData.nodeId = node.id;
@@ -552,33 +845,39 @@ export function ThreeStructureScene({
       const material = new THREE.MeshStandardMaterial({
         color: colorValue.clone().multiplyScalar(0.58),
         emissive: colorValue,
-        emissiveIntensity: selected ? 0.48 : diffStatus === 'unchanged' ? 0.12 : 0.34,
+        emissiveIntensity: highlighted
+          ? traceActive && !selected
+            ? 0.68
+            : 0.48
+          : diffStatus === 'unchanged'
+            ? 0.12
+            : 0.34,
         metalness: 0.3,
         roughness: 0.34,
         transparent: true,
-        opacity: Math.min(1, selected ? nodeOpacity + 0.22 : nodeOpacity),
+        opacity: Math.min(1, highlighted ? nodeOpacity + 0.22 : nodeOpacity),
         depthWrite: nodeOpacity > 0.72,
       });
       const mesh = new THREE.Mesh(geometry, material);
       mesh.userData.nodeId = node.id;
-      mesh.scale.setScalar(selected ? 1.055 : 1);
+      mesh.scale.setScalar(highlighted ? 1.055 : 1);
       group.add(mesh);
 
       const edgeGeometry = new THREE.EdgesGeometry(geometry);
       const edgeMaterial = new THREE.LineBasicMaterial({
         color: colorValue.clone().lerp(new THREE.Color(0xffffff), selected ? 0.5 : 0.24),
         transparent: true,
-        opacity: selected ? 1 : 0.62,
+        opacity: highlighted ? 1 : 0.62,
         depthWrite: false,
       });
       group.add(new THREE.LineSegments(edgeGeometry, edgeMaterial));
 
-      if (selected) {
+      if (highlighted) {
         const haloGeometry = new THREE.EdgesGeometry(geometry);
         const halo = new THREE.LineSegments(
           haloGeometry,
           new THREE.LineBasicMaterial({
-            color: 0xbaf3ff,
+            color: traceActive && !selected ? 0xffd166 : 0xbaf3ff,
             transparent: true,
             opacity: 0.95,
             depthWrite: false,
@@ -598,6 +897,8 @@ export function ThreeStructureScene({
           useWorkspaceStore.getState().selectNode(node.id);
           useWorkspaceStore.getState().toggleModule(node.id);
         },
+        showDimensions,
+        showParams,
       );
       const label = new CSS2DObject(labelElement);
       label.position.set(0, size.height / 2 + 0.46, 0);
@@ -607,11 +908,18 @@ export function ThreeStructureScene({
         labelElement.dataset.diffStatus = diffStatus;
         labelElement.title = `${labelElement.title} · ${diffStatus}`;
       }
+      if (traceActive) labelElement.classList.add('is-trace-active');
+      if (branchPointIds.has(node.id)) labelElement.classList.add('is-branch-point');
       content.add(group);
       nodeGroups.set(node.id, group);
       labelByNode.set(node.id, labelElement);
     }
     runtime.labelByNode = labelByNode;
+
+    if (sceneMode === 'architecture') {
+      layout.stages.forEach((stage, index) => addStageDeck(content, stage, index));
+    }
+    if (sceneMode === 'explode' && layout.focus) addExplodeCore(content, layout);
 
     if (showEdges) {
       for (const edge of layout.edges) {
@@ -623,7 +931,10 @@ export function ThreeStructureScene({
           source,
           target,
           edge.id,
-          edge.source === selectedNodeId || edge.target === selectedNodeId,
+          edge.source === selectedNodeId ||
+            edge.target === selectedNodeId ||
+            edge.source === traceHighlightId ||
+            edge.target === traceHighlightId,
           visibleEdgeDiff?.[edge.id] ?? 'unchanged',
         );
       }
@@ -633,7 +944,19 @@ export function ThreeStructureScene({
       fitCamera(runtime, layout);
       shouldFitRef.current = false;
     }
-  }, [colorOverrides, diff, layout, nodeOpacity, selectedNodeId, showEdges, visibleEdgeDiff]);
+  }, [
+    colorOverrides,
+    diff,
+    layout,
+    nodeOpacity,
+    selectedNodeId,
+    showDimensions,
+    showEdges,
+    showParams,
+    sceneMode,
+    traceHighlightId,
+    visibleEdgeDiff,
+  ]);
 
   if (webglFailed) {
     return <CssStructureScene3D ir={ir} playback={playback} />;
@@ -641,6 +964,49 @@ export function ThreeStructureScene({
 
   const tooManyNodes = layout.nodes.length > MAX_THREE_NODES;
   const tooManyRoots = rootNodes.length > 80;
+  const activeMode = SCENE_MODES.find((mode) => mode.id === sceneMode) ?? SCENE_MODES[0];
+  const modeSummary =
+    sceneMode === 'architecture'
+      ? `${layout.nodes.length} 节点 · ${layout.layerCount} 执行级 · ${layout.depthCount} 深度层 · ${layout.stages.length} 阶段`
+      : sceneMode === 'explode'
+        ? layout.focus
+          ? `${layout.focus.name} · ${layout.focus.childCount} 个子节点 · ${layout.edges.length} 条内部边`
+          : '没有可拆解的模块'
+        : sceneMode === 'tensor'
+          ? `${layout.visibleTensorCount ?? 0} 个 Tensor · ${layout.nodes.length} 个输出体块`
+          : sceneMode === 'branch'
+            ? `${layout.nodes.length} 节点 · ${layout.branchPointCount ?? 0} 分支点 · ${layout.branchLaneCount ?? 0} 条分支带`
+            : traceLoading
+              ? '正在读取最新 Trace…'
+              : currentTraceEvent
+                ? `${traceIndex + 1} / ${traceEvents.length} · ${currentTraceEvent.module_class || 'trace step'}`
+                : '暂无真实 Trace';
+
+  function chooseSceneMode(nextMode: SceneMode) {
+    shouldFitRef.current = true;
+    setSceneMode(nextMode);
+    setPanel(null);
+    setTracePlaying(false);
+  }
+
+  function showOverallLayout() {
+    useWorkspaceStore.getState().collapseAll();
+    useWorkspaceStore.getState().selectNode(null);
+    setSceneMode('architecture');
+    setPanel(null);
+    setTracePlaying(false);
+    shouldFitRef.current = true;
+  }
+
+  function expandAllModules() {
+    useWorkspaceStore.getState().expandAll(moduleIds(ir));
+    shouldFitRef.current = true;
+  }
+
+  function collapseAllModules() {
+    useWorkspaceStore.getState().collapseAll();
+    shouldFitRef.current = true;
+  }
 
   function toggleHiddenRoot(rootId: string) {
     shouldFitRef.current = true;
@@ -664,9 +1030,7 @@ export function ThreeStructureScene({
   }
 
   function openFullscreen() {
-    if (sceneRootRef.current?.requestFullscreen) {
-      void sceneRootRef.current.requestFullscreen().catch(() => undefined);
-    }
+    void toggleFullscreen();
   }
 
   return (
@@ -675,217 +1039,434 @@ export function ThreeStructureScene({
       ref={sceneRootRef}
       data-layout-nodes={layout.nodes.length}
       data-layout-layers={layout.layerCount}
+      data-depth-count={layout.depthCount}
+      data-stage-count={layout.stages.length}
+      data-scene-mode={sceneMode}
+      data-branch-points={layout.branchPointCount ?? 0}
+      data-branch-lanes={layout.branchLaneCount ?? 0}
+      data-visible-tensor-count={layout.visibleTensorCount ?? 0}
+      data-explode-child-count={layout.focus?.childCount ?? 0}
+      data-trace-index={trace ? traceIndex : ''}
+      data-trace-total={traceEvents.length}
       data-layer-spacing={layerSpacing.toFixed(2)}
       data-hidden-roots={hiddenRootIds.size}
       data-node-opacity={nodeOpacity.toFixed(2)}
       data-show-edges={showEdges ? '1' : '0'}
       data-diff-enabled={diff ? 'true' : 'false'}
     >
-      <div className="scene3d-three__viewport" ref={hostRef} />
-
-      <div className="scene3d-three__hud">
-        <span className="scene3d-three__eyebrow">THREE.JS · FX 3D</span>
-        <strong>
-          {layout.nodes.length} 节点 · {layout.layerCount} 层 · {layout.roots.length} 分组
-        </strong>
-        <span>拖动旋转 · 滚轮缩放 · 右键平移 · 双击模块展开</span>
-        {expandedAncestor && (
+      <div className="scene3d-three__modebar" role="toolbar" aria-label="3D 视图控制栏">
+        <div className="scene3d-three__mode-tabs" role="tablist" aria-label="3D 视图模式">
+          {SCENE_MODES.map((mode) => (
+            <button
+              key={mode.id}
+              type="button"
+              role="tab"
+              aria-selected={sceneMode === mode.id}
+              className={sceneMode === mode.id ? 'is-active' : ''}
+              title={mode.hint}
+              data-scene-mode-tab={mode.id}
+              onClick={() => chooseSceneMode(mode.id)}
+            >
+              {mode.label}
+            </button>
+          ))}
+        </div>
+        <div className="scene3d-three__mode-actions" aria-label="3D 视图操作">
+          <button type="button" onClick={showOverallLayout} title="折叠到顶层整体并重新适配">
+            整体布局
+          </button>
+          <button type="button" onClick={expandAllModules}>
+            展开全部
+          </button>
+          <button type="button" onClick={collapseAllModules}>
+            折叠全部
+          </button>
           <button
             type="button"
-            className="scene3d-three__up"
-            onClick={collapseExpandedAncestor}
-            aria-label={`返回上层，收起 ${expandedAncestor.name}`}
+            aria-pressed={!showEdges}
+            onClick={() => setShowEdges((visible) => !visible)}
           >
-            ↑ 返回上层 · {expandedAncestor.name}
+            {showEdges ? '隐藏连接' : '显示连接'}
           </button>
+          <button
+            type="button"
+            aria-pressed={showDimensions}
+            onClick={() => setShowDimensions((visible) => !visible)}
+          >
+            显示维度
+          </button>
+          <button
+            type="button"
+            aria-pressed={showParams}
+            onClick={() => setShowParams((visible) => !visible)}
+          >
+            显示参数
+          </button>
+          <button type="button" onClick={resetView} title="重置相机">
+            重置视角
+          </button>
+        </div>
+      </div>
+
+      <div className="scene3d-three__body">
+        <div className="scene3d-three__viewport" ref={hostRef} />
+
+        <div className="scene3d-three__hud">
+          <span className="scene3d-three__eyebrow">
+            THREE.JS · {activeMode.label.toUpperCase()} · {sceneMode.toUpperCase()}
+          </span>
+          <strong>{modeSummary}</strong>
+          <span>{activeMode.hint} · 拖动旋转 / 滚轮缩放 / 右键平移</span>
+          {sceneMode === 'architecture' && expandedAncestor && (
+            <button
+              type="button"
+              className="scene3d-three__up"
+              onClick={collapseExpandedAncestor}
+              aria-label={`返回上层，收起 ${expandedAncestor.name}`}
+            >
+              ↑ 返回上层 · {expandedAncestor.name}
+            </button>
+          )}
+        </div>
+
+        {sceneMode === 'tensor' && (
+          <aside
+            className="scene3d-tensor-card"
+            aria-label="Tensor 详情"
+            data-tensor-node={selectedNodeId ?? ''}
+            data-has-trace-stats={selectedTraceObservation?.stats ? 'true' : 'false'}
+          >
+            <span className="scene3d-tensor-card__eyebrow">
+              TENSOR FIELD · {selectedTensor?.dtype ?? '—'}
+            </span>
+            {selectedTensor ? (
+              <>
+                <strong>{selectedNode?.name}</strong>
+                <code>{formatShape(selectedTensor.shape)}</code>
+                <span className="scene3d-tensor-card__axes">
+                  X 序列 · Y 特征 · Z 批维 · 对数缩放
+                </span>
+                {selectedTraceObservation?.stats ? (
+                  <dl>
+                    <div>
+                      <dt>mean</dt>
+                      <dd>{formatTensorStat(selectedTraceObservation.stats.mean)}</dd>
+                    </div>
+                    <div>
+                      <dt>std</dt>
+                      <dd>{formatTensorStat(selectedTraceObservation.stats.std)}</dd>
+                    </div>
+                    <div>
+                      <dt>min</dt>
+                      <dd>{formatTensorStat(selectedTraceObservation.stats.min)}</dd>
+                    </div>
+                    <div>
+                      <dt>max</dt>
+                      <dd>{formatTensorStat(selectedTraceObservation.stats.max)}</dd>
+                    </div>
+                  </dl>
+                ) : (
+                  <small>
+                    {ir.framework !== 'pytorch'
+                      ? 'ONNX 不支持 Forward Trace；这里显示静态 shape 与 dtype。'
+                      : trace
+                        ? '这个节点没有对应的激活统计；可切换 Trace 步骤或查看计算分析。'
+                        : '运行一次 Trace 后可查看真实激活均值 / 方差 / 范围。'}
+                  </small>
+                )}
+              </>
+            ) : (
+              <small>选择节点后查看它的输入 / 输出 Tensor 与 Dtype。</small>
+            )}
+          </aside>
+        )}
+
+        <div className="scene3d__toolbar scene3d-three__toolbar" aria-label="3D 结构工具">
+          <button
+            type="button"
+            className={panel === 'layers' ? 'is-active' : ''}
+            aria-label="打开 3D 图层显示"
+            aria-pressed={panel === 'layers'}
+            title="按图层显示或隐藏"
+            onClick={() => setPanel((current) => (current === 'layers' ? null : 'layers'))}
+          >
+            <Layers size={17} />
+          </button>
+          <button
+            type="button"
+            className={panel === 'appearance' ? 'is-active' : ''}
+            aria-label="打开 3D 外观设置"
+            aria-pressed={panel === 'appearance'}
+            title="层间距 / 透明度 / 颜色"
+            onClick={() => setPanel((current) => (current === 'appearance' ? null : 'appearance'))}
+          >
+            <SlidersHorizontal size={17} />
+          </button>
+          <button
+            type="button"
+            aria-label={isFullscreen ? '退出 3D 全屏' : '全屏查看 3D 结构'}
+            aria-pressed={isFullscreen}
+            title={isFullscreen ? '退出全屏（Esc）' : '全屏查看 3D 结构'}
+            onClick={openFullscreen}
+          >
+            {isFullscreen ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
+          </button>
+        </div>
+
+        {panel === 'layers' && (
+          <div className="scene3d-three__panel" role="dialog" aria-label="3D 图层显示">
+            <header>
+              <span>图层显示 · {hiddenRootIds.size} 已隐藏</span>
+              <button type="button" aria-label="关闭 3D 图层显示" onClick={() => setPanel(null)}>
+                <X size={14} />
+              </button>
+            </header>
+            <div className="scene3d-three__layer-list">
+              {rootNodes.slice(0, 80).map((node) => (
+                <label key={node.id}>
+                  <input
+                    type="checkbox"
+                    aria-label={`显示图层 ${node.name}`}
+                    checked={!hiddenRootIds.has(node.id)}
+                    onChange={() => toggleHiddenRoot(node.id)}
+                  />
+                  <span>{node.name}</span>
+                  <small>
+                    {node.kind === 'io'
+                      ? node.io_role === 'input'
+                        ? '输入'
+                        : '输出'
+                      : node.op_type}
+                  </small>
+                </label>
+              ))}
+            </div>
+            {tooManyRoots && <p>仅列出前 80 个顶层图层，其余请使用 2D 结构图。</p>}
+            <footer>
+              <button
+                type="button"
+                onClick={() => {
+                  shouldFitRef.current = true;
+                  setHiddenRootIds(new Set());
+                }}
+                disabled={hiddenRootIds.size === 0}
+              >
+                <Check size={12} /> 显示全部图层
+              </button>
+            </footer>
+          </div>
+        )}
+
+        {panel === 'appearance' && (
+          <div className="scene3d-three__panel" role="dialog" aria-label="3D 外观设置">
+            <header>
+              <span>3D 外观与布局</span>
+              <button type="button" aria-label="关闭 3D 外观设置" onClick={() => setPanel(null)}>
+                <X size={14} />
+              </button>
+            </header>
+            <div className="scene3d-three__field">
+              <label htmlFor="three-layer-spacing">
+                <span>层间距</span>
+                <small>{layerSpacing.toFixed(1)}</small>
+              </label>
+              <input
+                id="three-layer-spacing"
+                aria-label="层间距"
+                type="range"
+                min={MIN_LAYER_SPACING}
+                max={MAX_LAYER_SPACING}
+                step={0.1}
+                value={layerSpacing}
+                onChange={(event) => {
+                  shouldFitRef.current = true;
+                  setLayerSpacing(Number(event.target.value));
+                }}
+              />
+            </div>
+            <div className="scene3d-three__field">
+              <label htmlFor="three-node-opacity">
+                <span>节点透明度</span>
+                <small>{Math.round(nodeOpacity * 100)}%</small>
+              </label>
+              <input
+                id="three-node-opacity"
+                aria-label="节点透明度"
+                type="range"
+                min={0.2}
+                max={1}
+                step={0.02}
+                value={nodeOpacity}
+                onChange={(event) => setNodeOpacity(Number(event.target.value))}
+              />
+            </div>
+            <label className="scene3d-three__check">
+              <input
+                type="checkbox"
+                checked={showEdges}
+                onChange={(event) => setShowEdges(event.target.checked)}
+              />
+              <span>显示有向连接线</span>
+            </label>
+            <div className="scene3d-three__color">
+              <label htmlFor="three-node-color">
+                <span>选中节点颜色</span>
+                <small>{selectedNode ? selectedNode.name : '未选中节点'}</small>
+              </label>
+              <input
+                id="three-node-color"
+                type="color"
+                aria-label="选中节点颜色"
+                value={selectedColor}
+                disabled={!selectedNode}
+                onChange={(event) => {
+                  if (!selectedNode) return;
+                  setColorOverrides((current) => ({
+                    ...current,
+                    [selectedNode.id]: event.target.value,
+                  }));
+                }}
+              />
+            </div>
+            <footer>
+              <button
+                type="button"
+                onClick={() => setColorOverrides({})}
+                disabled={Object.keys(colorOverrides).length === 0}
+              >
+                恢复分类配色
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLayerSpacing(DEFAULT_LAYER_SPACING);
+                  setNodeOpacity(0.56);
+                  setShowEdges(true);
+                  setColorOverrides({});
+                  shouldFitRef.current = true;
+                }}
+              >
+                重置外观
+              </button>
+            </footer>
+          </div>
+        )}
+
+        {tooManyNodes && (
+          <div className="scene3d-three__notice" role="status">
+            当前可见 {layout.nodes.length} 个节点，超过 3D 场景的 {MAX_THREE_NODES} 节点上限。
+            请折叠模块或切换 2D 结构图。
+          </div>
+        )}
+        {!tooManyNodes && layout.nodes.length === 0 && (
+          <div className="scene3d-three__notice" role="status">
+            已隐藏全部图层。
+            <button type="button" onClick={() => setHiddenRootIds(new Set())}>
+              显示全部图层
+            </button>
+          </div>
+        )}
+        {sceneMode === 'explode' && !layout.focus && (
+          <div className="scene3d-three__notice" role="status">
+            当前模型没有可拆解的子模块。请切回「分层架构」或先导入带嵌套模块的模型。
+          </div>
         )}
       </div>
 
-      <div className="scene3d__toolbar scene3d-three__toolbar" aria-label="3D 结构工具">
-        <button
-          type="button"
-          className={panel === 'layers' ? 'is-active' : ''}
-          aria-label="打开 3D 图层显示"
-          aria-pressed={panel === 'layers'}
-          title="按图层显示或隐藏"
-          onClick={() => setPanel((current) => (current === 'layers' ? null : 'layers'))}
-        >
-          <Layers size={17} />
-        </button>
-        <button
-          type="button"
-          className={panel === 'appearance' ? 'is-active' : ''}
-          aria-label="打开 3D 外观设置"
-          aria-pressed={panel === 'appearance'}
-          title="层间距 / 透明度 / 颜色"
-          onClick={() => setPanel((current) => (current === 'appearance' ? null : 'appearance'))}
-        >
-          <SlidersHorizontal size={17} />
-        </button>
-        <button type="button" aria-label="重置视角" title="重置视角" onClick={resetView}>
-          <RotateCcw size={17} />
-        </button>
-        <button
-          type="button"
-          aria-label="全屏查看结构"
-          title="全屏查看结构"
-          onClick={openFullscreen}
-        >
-          <Maximize2 size={17} />
-        </button>
-      </div>
-
-      {panel === 'layers' && (
-        <div className="scene3d-three__panel" role="dialog" aria-label="3D 图层显示">
-          <header>
-            <span>图层显示 · {hiddenRootIds.size} 已隐藏</span>
-            <button type="button" aria-label="关闭 3D 图层显示" onClick={() => setPanel(null)}>
-              <X size={14} />
-            </button>
-          </header>
-          <div className="scene3d-three__layer-list">
-            {rootNodes.slice(0, 80).map((node) => (
-              <label key={node.id}>
+      {sceneMode === 'execution' ? (
+        <div className="scene3d-tracebar" role="group" aria-label="3D 动态计算">
+          {traceLoading ? (
+            <div className="scene3d-tracebar__message">正在读取最新 Trace…</div>
+          ) : traceError ? (
+            <div className="scene3d-tracebar__message is-error" role="alert">
+              读取 Trace 失败：{traceError}
+            </div>
+          ) : !trace || traceEvents.length === 0 ? (
+            <div className="scene3d-tracebar__message">
+              还没有真实 Trace。请到「动态演示」页签运行一次前向，再回来逐步查看。
+            </div>
+          ) : (
+            <>
+              <div className="scene3d-tracebar__controls">
+                <button
+                  type="button"
+                  aria-label="上一步 Trace"
+                  title="上一步 Trace"
+                  disabled={traceIndex === 0}
+                  onClick={() => {
+                    setTracePlaying(false);
+                    setTraceIndex((current) => Math.max(0, current - 1));
+                  }}
+                >
+                  <ChevronLeft size={16} />
+                </button>
+                <button
+                  type="button"
+                  className="scene3d-tracebar__play"
+                  aria-label={tracePlaying ? '暂停 Trace' : '播放 Trace'}
+                  title={tracePlaying ? '暂停' : '逐步播放真实执行'}
+                  disabled={traceEvents.length < 2}
+                  onClick={() => setTracePlaying((playing) => !playing)}
+                >
+                  {tracePlaying ? <Pause size={15} /> : <Play size={15} />}
+                </button>
                 <input
-                  type="checkbox"
-                  aria-label={`显示图层 ${node.name}`}
-                  checked={!hiddenRootIds.has(node.id)}
-                  onChange={() => toggleHiddenRoot(node.id)}
+                  className="scene3d__range"
+                  type="range"
+                  min={0}
+                  max={Math.max(0, traceEvents.length - 1)}
+                  step={1}
+                  value={traceIndex}
+                  aria-label="Trace 执行步骤"
+                  onChange={(event) => {
+                    setTracePlaying(false);
+                    setTraceIndex(Number(event.target.value));
+                  }}
                 />
-                <span>{node.name}</span>
-                <small>
-                  {node.kind === 'io' ? (node.io_role === 'input' ? '输入' : '输出') : node.op_type}
-                </small>
-              </label>
-            ))}
-          </div>
-          {tooManyRoots && <p>仅列出前 80 个顶层图层，其余请使用 2D 结构图。</p>}
-          <footer>
-            <button
-              type="button"
-              onClick={() => {
-                shouldFitRef.current = true;
-                setHiddenRootIds(new Set());
-              }}
-              disabled={hiddenRootIds.size === 0}
-            >
-              <Check size={12} /> 显示全部图层
-            </button>
-          </footer>
+                <span className="scene3d-tracebar__count">
+                  {traceIndex + 1} / {traceEvents.length}
+                </span>
+                <button
+                  type="button"
+                  aria-label="下一步 Trace"
+                  title="下一步 Trace"
+                  disabled={traceIndex >= traceEvents.length - 1}
+                  onClick={() => {
+                    setTracePlaying(false);
+                    setTraceIndex((current) => Math.min(traceEvents.length - 1, current + 1));
+                  }}
+                >
+                  <ChevronRight size={16} />
+                </button>
+              </div>
+              {currentTraceEvent && (
+                <div className="scene3d-tracebar__event">
+                  <strong title={currentTraceEvent.module_path}>
+                    {currentTraceEvent.module_class || currentTraceEvent.module_path}
+                  </strong>
+                  <span>
+                    seq {currentTraceEvent.sequence} · call {currentTraceEvent.call_index} ·{' '}
+                    {currentTraceEvent.duration_ms === null
+                      ? '—'
+                      : `${currentTraceEvent.duration_ms.toFixed(2)} ms`}
+                  </span>
+                  <code>
+                    {currentTraceEvent.inputs[0]?.shape
+                      ? `[${currentTraceEvent.inputs[0].shape.join(', ')}]`
+                      : '—'}{' '}
+                    →{' '}
+                    {currentTraceEvent.outputs[0]?.shape
+                      ? `[${currentTraceEvent.outputs[0].shape.join(', ')}]`
+                      : '—'}
+                  </code>
+                </div>
+              )}
+            </>
+          )}
         </div>
-      )}
-
-      {panel === 'appearance' && (
-        <div className="scene3d-three__panel" role="dialog" aria-label="3D 外观设置">
-          <header>
-            <span>3D 外观与布局</span>
-            <button type="button" aria-label="关闭 3D 外观设置" onClick={() => setPanel(null)}>
-              <X size={14} />
-            </button>
-          </header>
-          <div className="scene3d-three__field">
-            <label htmlFor="three-layer-spacing">
-              <span>层间距</span>
-              <small>{layerSpacing.toFixed(1)}</small>
-            </label>
-            <input
-              id="three-layer-spacing"
-              aria-label="层间距"
-              type="range"
-              min={MIN_LAYER_SPACING}
-              max={MAX_LAYER_SPACING}
-              step={0.1}
-              value={layerSpacing}
-              onChange={(event) => {
-                shouldFitRef.current = true;
-                setLayerSpacing(Number(event.target.value));
-              }}
-            />
-          </div>
-          <div className="scene3d-three__field">
-            <label htmlFor="three-node-opacity">
-              <span>节点透明度</span>
-              <small>{Math.round(nodeOpacity * 100)}%</small>
-            </label>
-            <input
-              id="three-node-opacity"
-              aria-label="节点透明度"
-              type="range"
-              min={0.2}
-              max={1}
-              step={0.02}
-              value={nodeOpacity}
-              onChange={(event) => setNodeOpacity(Number(event.target.value))}
-            />
-          </div>
-          <label className="scene3d-three__check">
-            <input
-              type="checkbox"
-              checked={showEdges}
-              onChange={(event) => setShowEdges(event.target.checked)}
-            />
-            <span>显示有向连接线</span>
-          </label>
-          <div className="scene3d-three__color">
-            <label htmlFor="three-node-color">
-              <span>选中节点颜色</span>
-              <small>{selectedNode ? selectedNode.name : '未选中节点'}</small>
-            </label>
-            <input
-              id="three-node-color"
-              type="color"
-              aria-label="选中节点颜色"
-              value={selectedColor}
-              disabled={!selectedNode}
-              onChange={(event) => {
-                if (!selectedNode) return;
-                setColorOverrides((current) => ({
-                  ...current,
-                  [selectedNode.id]: event.target.value,
-                }));
-              }}
-            />
-          </div>
-          <footer>
-            <button
-              type="button"
-              onClick={() => setColorOverrides({})}
-              disabled={Object.keys(colorOverrides).length === 0}
-            >
-              恢复分类配色
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setLayerSpacing(DEFAULT_LAYER_SPACING);
-                setNodeOpacity(0.56);
-                setShowEdges(true);
-                setColorOverrides({});
-                shouldFitRef.current = true;
-              }}
-            >
-              重置外观
-            </button>
-          </footer>
-        </div>
-      )}
-
-      {tooManyNodes && (
-        <div className="scene3d-three__notice" role="status">
-          当前可见 {layout.nodes.length} 个节点，超过 3D 场景的 {MAX_THREE_NODES} 节点上限。
-          请折叠模块或切换 2D 结构图。
-        </div>
-      )}
-      {!tooManyNodes && layout.nodes.length === 0 && (
-        <div className="scene3d-three__notice" role="status">
-          已隐藏全部图层。
-          <button type="button" onClick={() => setHiddenRootIds(new Set())}>
-            显示全部图层
-          </button>
-        </div>
-      )}
-
-      {showPlayback && <ScenePlaybackBar playback={playback} />}
+      ) : showPlayback ? (
+        <ScenePlaybackBar playback={playback} />
+      ) : null}
     </div>
   );
 }

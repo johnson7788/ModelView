@@ -233,8 +233,10 @@ export function ModelInfoPanel({
           </dd>
         </div>
         <div>
-          <dt>层数</dt>
-          <dd title="顶层 Transformer Block 数">{layerCount || '—'}</dd>
+          <dt title="顶层 category=block 的模块数；与 3D 的执行级 / 深度层不是同一口径">
+            Block 层数
+          </dt>
+          <dd title="顶层 Transformer Block 数（不是 3D 的拓扑执行级）">{layerCount || '—'}</dd>
         </div>
         <div>
           <dt>计算量</dt>
