@@ -8,7 +8,8 @@
 
 ## 使用
 
-1. 打开模型库 → 右侧「导入格式」→ **Hub 架构**。
+1. 打开模型库，点击首屏标题下的 **从 Hub 导入架构** 按钮（会自动滚到输入区），或滚动到右下方
+   「导入格式」→ **Hub 架构**。
 2. 粘贴模型页链接，例如
    `https://www.modelscope.cn/models/deepseek-ai/DeepSeek-V4.1-Flash-1214`，
    或 Hugging Face 的 `https://huggingface.co/owner/model`、`owner/model`。

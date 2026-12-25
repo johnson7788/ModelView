@@ -1,5 +1,5 @@
-import { ArrowUpRight, Database, RefreshCw, Search, X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ArrowUpRight, Database, Globe2, RefreshCw, Search, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 
 import { ModelCard } from '../components/ModelCard';
@@ -44,6 +44,15 @@ export function ModelLibraryPage() {
   const [busyModelId, setBusyModelId] = useState<string | null>(null);
   const [uploadState, setUploadState] = useState<UploadState>({ phase: 'idle' });
   const [importMode, setImportMode] = useState<'onnx' | 'pytorch' | 'architecture'>('onnx');
+  const uploadColumnRef = useRef<HTMLDivElement>(null);
+
+  function openHubImport() {
+    setImportMode('architecture');
+    setUploadState({ phase: 'idle' });
+    window.requestAnimationFrame(() => {
+      uploadColumnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  }
 
   const refreshModels = useCallback(async () => {
     try {
@@ -214,6 +223,12 @@ export function ModelLibraryPage() {
             导入 ONNX 或 PyTorch 模型，在霓虹结构工作台中查看层级、张量、参数和算子连接；
             也可以从下方内置示例一键开始，或从 Hugging Face / ModelScope 仅凭配置查看大模型架构。
           </p>
+          <div className="nv-library-hero__actions">
+            <button type="button" className="nv-hub-cta" onClick={openHubImport}>
+              <Globe2 size={15} /> 从 Hub 导入架构
+              <small>只读 config.json，不下载权重</small>
+            </button>
+          </div>
         </div>
         <div className="nv-hero-stats" aria-label="模型库统计">
           <div>
@@ -331,7 +346,7 @@ export function ModelLibraryPage() {
           )}
         </section>
 
-        <div className="nv-import-column">
+        <div className="nv-import-column" ref={uploadColumnRef}>
           <div className="nv-import-tabs" role="tablist" aria-label="导入格式">
             <button
               type="button"

@@ -709,6 +709,46 @@ a {
   line-height: 1.8;
 }
 
+.nv-library-hero__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.nv-hub-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  border: 1px solid var(--nv-line-strong);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--nv-cyan) 9%, transparent);
+  color: var(--nv-cyan);
+  font-size: 10.5px;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease;
+}
+
+.nv-hub-cta:hover {
+  border-color: var(--nv-cyan);
+  background: color-mix(in srgb, var(--nv-cyan) 15%, transparent);
+}
+
+.nv-hub-cta small {
+  padding-left: 6px;
+  border-left: 1px solid var(--nv-line);
+  color: var(--nv-text-3);
+  font-size: 8.5px;
+  font-weight: 400;
+}
+
+.nv-import-column {
+  scroll-margin-top: calc(var(--nv-header-h) + 12px);
+}
+
 .nv-hero-stats {
   display: flex;
   flex-wrap: wrap;
