@@ -41,6 +41,7 @@ import { moduleIds, visibleRepresentative } from '../lib/graph';
 import { defaultSelectionId, orderedTopLevelNodes } from '../lib/modelInsight';
 import { useFullscreenElement } from '../lib/useFullscreenElement';
 import type { FlowPlayback } from '../lib/useFlowPlayback';
+import { useThemeStore } from '../stores/themeStore';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import type { ModelIR, ModelNode } from '../types/model';
 import type { TraceRun, TraceTensor } from '../types/trace';
@@ -165,6 +166,7 @@ function lattice(
   opacity: number,
   tensor: boolean,
   sample: number[],
+  light: boolean,
 ) {
   const { width: w, height: h, depth: d } = p.size;
   const port = p.stageKind === 'input' || p.stageKind === 'output';
@@ -195,9 +197,12 @@ function lattice(
     new THREE.LineSegments(
       geometry,
       new THREE.LineBasicMaterial({
-        color: new THREE.Color(color).lerp(new THREE.Color('#a8edff'), 0.25),
+        color: new THREE.Color(color).lerp(
+          new THREE.Color(light ? '#f2fdff' : '#a8edff'),
+          light ? 0.52 : 0.25,
+        ),
         transparent: true,
-        opacity: opacity * 0.35,
+        opacity: opacity * (light ? 0.5 : 0.35),
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       }),
@@ -235,7 +240,7 @@ function lattice(
       new THREE.BoxGeometry((w / nx) * 0.94, (h / ny) * 0.94, (d / nz) * 0.94),
       new THREE.MeshBasicMaterial({
         transparent: true,
-        opacity: opacity * (tensor ? 0.65 : 0.32),
+        opacity: opacity * (tensor ? 0.65 : light ? 0.44 : 0.32),
         depthWrite: false,
       }),
       nx * ny * nz,
@@ -257,11 +262,15 @@ function lattice(
       cells.setColorAt(
         i,
         value !== undefined
-          ? new THREE.Color(value < 0 ? '#ff9e54' : '#72ffdf').multiplyScalar(
-              0.25 + Math.abs(value) / peak,
+          ? new THREE.Color(
+              value < 0 ? (light ? '#da7a28' : '#ff9e54') : light ? '#10a68d' : '#72ffdf',
+            ).multiplyScalar(
+              light ? 0.55 + (0.45 * Math.abs(value)) / peak : 0.25 + Math.abs(value) / peak,
             )
           : new THREE.Color(color).multiplyScalar(
-              0.24 + (0.48 * (y + 1)) / ny + 0.36 * (x % 3 === 0 ? 1 : 0),
+              light
+                ? 0.47 + (0.34 * (y + 1)) / ny + 0.22 * (x % 3 === 0 ? 1 : 0)
+                : 0.24 + (0.48 * (y + 1)) / ny + 0.36 * (x % 3 === 0 ? 1 : 0),
             ),
       );
     }
@@ -276,6 +285,7 @@ function addEdge(
   edgeId: string,
   selected: boolean,
   diffStatus: DiffStatus = 'unchanged',
+  light = false,
 ): void {
   const start = source.position.clone(),
     end = target.position.clone();
@@ -298,9 +308,17 @@ function addEdge(
   const diffColor =
     diffStatus === 'unchanged' ? null : new THREE.Color(DIFF_STATUS_COLOR[diffStatus]);
   const lineMaterial = new THREE.LineBasicMaterial({
-    color: diffColor ? diffColor.getHex() : selected ? 0x8be9ff : 0xa8dbff,
+    color: diffColor
+      ? diffColor.getHex()
+      : light
+        ? selected
+          ? 0x0b789b
+          : 0x3a8caf
+        : selected
+          ? 0x8be9ff
+          : 0xa8dbff,
     transparent: true,
-    opacity: diffColor ? 0.96 : selected ? 1 : 0.87,
+    opacity: diffColor ? 0.96 : selected ? 1 : light ? 0.8 : 0.87,
     depthWrite: false,
   });
   const line = new THREE.Line(lineGeometry, lineMaterial);
@@ -315,7 +333,7 @@ function addEdge(
     const sparks = new THREE.Points(
       cloud,
       new THREE.PointsMaterial({
-        color: 0x67efff,
+        color: light ? 0x147d9d : 0x67efff,
         size: 0.105,
         transparent: true,
         blending: THREE.AdditiveBlending,
@@ -341,7 +359,15 @@ function addEdge(
 
   const arrowGeometry = new THREE.ConeGeometry(0.16, 0.44, 8);
   const arrowMaterial = new THREE.MeshBasicMaterial({
-    color: diffColor ? diffColor.getHex() : selected ? 0xb5f5ff : 0x70b8ff,
+    color: diffColor
+      ? diffColor.getHex()
+      : light
+        ? selected
+          ? 0x0c6687
+          : 0x247c9f
+        : selected
+          ? 0xb5f5ff
+          : 0x70b8ff,
     transparent: true,
     opacity: diffColor ? 0.96 : selected ? 1 : 0.72,
     depthWrite: false,
@@ -441,7 +467,7 @@ function nodeColor(node: ModelNode, overrides: Record<string, string>): string {
   return overrides[node.id] ?? categoryMeta(node.category).color;
 }
 
-function addExplodeCore(content: THREE.Group, layout: ModelSceneLayout): void {
+function addExplodeCore(content: THREE.Group, layout: ModelSceneLayout, light: boolean): void {
   if (!layout.focus) return;
   const width = Math.max(2.4, layout.bounds.span[0] + 1.7);
   const height = Math.max(2.2, layout.bounds.span[1] + 1.8);
@@ -449,9 +475,9 @@ function addExplodeCore(content: THREE.Group, layout: ModelSceneLayout): void {
   const frame = new THREE.LineSegments(
     new THREE.EdgesGeometry(new THREE.BoxGeometry(width, height, depth)),
     new THREE.LineBasicMaterial({
-      color: 0x66d9ff,
+      color: light ? 0x2c8cb8 : 0x66d9ff,
       transparent: true,
-      opacity: 0.4,
+      opacity: light ? 0.62 : 0.4,
       depthWrite: false,
     }),
   );
@@ -509,6 +535,7 @@ export function ThreeStructureScene({
 }: ThreeStructureSceneProps) {
   const selectedNodeId = useWorkspaceStore((state) => state.selectedNodeId);
   const expandedModules = useWorkspaceStore((state) => state.expandedModules);
+  const light = useThemeStore((state) => state.theme) === 'light';
   const byId = useMemo(() => new Map(ir.nodes.map((node) => [node.id, node])), [ir]);
   const rootNodes = useMemo(() => orderedTopLevelNodes(ir), [ir]);
 
@@ -752,7 +779,7 @@ export function ThreeStructureScene({
       'Three.js 3D 结构场景：拖动旋转，滚轮缩放，右键平移，点击节点选择',
     );
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setClearColor(0x06162c, 0);
+    renderer.setClearColor(light ? 0xf3f8fd : 0x06162c, 0);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     host.appendChild(renderer.domElement);
 
@@ -779,11 +806,17 @@ export function ThreeStructureScene({
     controls.maxDistance = 170;
     controls.target.set(0, 0, 0);
 
-    scene.add(new THREE.HemisphereLight(0x9ddcff, 0x081426, 1.55));
-    const keyLight = new THREE.DirectionalLight(0x9ad9ff, 2.35);
+    scene.add(
+      new THREE.HemisphereLight(
+        light ? 0xffffff : 0x9ddcff,
+        light ? 0xb8d0e0 : 0x081426,
+        light ? 1.75 : 1.55,
+      ),
+    );
+    const keyLight = new THREE.DirectionalLight(light ? 0xffffff : 0x9ad9ff, light ? 1.45 : 2.35);
     keyLight.position.set(10, 18, 14);
     scene.add(keyLight);
-    const rimLight = new THREE.DirectionalLight(0x8c7cff, 1.3);
+    const rimLight = new THREE.DirectionalLight(light ? 0xb7a8ff : 0x8c7cff, light ? 0.7 : 1.3);
     rimLight.position.set(-12, 5, -14);
     scene.add(rimLight);
 
@@ -803,10 +836,10 @@ export function ThreeStructureScene({
     const points = new THREE.Points(
       starGeometry,
       new THREE.PointsMaterial({
-        color: 0x4f9ee9,
+        color: light ? 0x86b6d2 : 0x4f9ee9,
         size: 0.055,
         transparent: true,
-        opacity: 0.5,
+        opacity: light ? 0.22 : 0.5,
         depthWrite: false,
       }),
     );
@@ -945,7 +978,7 @@ export function ThreeStructureScene({
       labelRenderer.domElement.remove();
       runtimeRef.current = null;
     };
-  }, [byId, ir]);
+  }, [byId, ir, light]);
 
   useEffect(() => {
     // Outline/tree expansion and layer-spacing changes also change the layout;
@@ -1027,31 +1060,35 @@ export function ThreeStructureScene({
       group.position.set(position[0], position[1], position[2]);
 
       const geometry = nodeGeometry(placement);
+      const emissiveBase = highlighted
+        ? traceActive && !selected
+          ? 0.68
+          : 0.48
+        : diffStatus === 'unchanged'
+          ? stageBlock
+            ? 0.22
+            : 0.12
+          : 0.34;
       const material = new THREE.MeshStandardMaterial({
-        color: colorValue.clone().multiplyScalar(0.58),
+        color: colorValue.clone().multiplyScalar(light ? 0.82 : 0.58),
         emissive: colorValue,
-        emissiveIntensity: highlighted
-          ? traceActive && !selected
-            ? 0.68
-            : 0.48
-          : diffStatus === 'unchanged'
-            ? stageBlock
-              ? 0.22
-              : 0.12
-            : 0.34,
-        metalness: 0.3,
-        roughness: 0.34,
+        emissiveIntensity: light ? emissiveBase * 0.55 : emissiveBase,
+        metalness: light ? 0.12 : 0.3,
+        roughness: light ? 0.46 : 0.34,
         transparent: true,
         opacity: Math.min(
           1,
-          highlighted ? nodeOpacity + 0.22 : stageBlock ? nodeOpacity + 0.1 : nodeOpacity,
+          (highlighted ? nodeOpacity + 0.22 : stageBlock ? nodeOpacity + 0.1 : nodeOpacity) +
+            (light ? 0.16 : 0),
         ),
         depthWrite: nodeOpacity > 0.72,
       });
       const mesh = new THREE.Mesh(geometry, material);
       mesh.userData.nodeId = node.id;
       if (stageBlock || sceneMode === 'tensor') {
-        material.opacity = nodeOpacity * 0.33;
+        material.opacity = light
+          ? Math.min(0.62, nodeOpacity * (highlighted ? 0.72 : 0.48))
+          : nodeOpacity * 0.33;
         material.depthWrite = false;
         if (layout.nodes.length <= 48)
           lattice(
@@ -1061,13 +1098,19 @@ export function ThreeStructureScene({
             nodeOpacity,
             sceneMode === 'tensor',
             sceneMode === 'tensor' ? (selectedTraceObservation?.stats?.sample ?? []) : [],
+            light,
           );
       } else mesh.scale.setScalar(highlighted ? 1.055 : 1);
       group.add(mesh);
 
       const edgeGeometry = new THREE.EdgesGeometry(geometry);
       const edgeMaterial = new THREE.LineBasicMaterial({
-        color: colorValue.clone().lerp(new THREE.Color(0xffffff), selected ? 0.5 : 0.24),
+        color: colorValue
+          .clone()
+          .lerp(
+            new THREE.Color(light ? 0x0d3a57 : 0xffffff),
+            light ? (selected ? 0.08 : 0.18) : selected ? 0.5 : 0.24,
+          ),
         transparent: true,
         opacity: highlighted ? 1 : 0.62,
         depthWrite: false,
@@ -1076,7 +1119,9 @@ export function ThreeStructureScene({
 
       if (placement.stageStackCount && placement.stageStackCount > 1) {
         const sliceMaterial = new THREE.LineBasicMaterial({
-          color: colorValue.clone().lerp(new THREE.Color(0xffffff), 0.35),
+          color: colorValue
+            .clone()
+            .lerp(new THREE.Color(light ? 0x0d3a57 : 0xffffff), light ? 0.14 : 0.35),
           transparent: true,
           opacity: 0.3,
           depthWrite: false,
@@ -1104,7 +1149,14 @@ export function ThreeStructureScene({
         const halo = new THREE.LineSegments(
           haloGeometry,
           new THREE.LineBasicMaterial({
-            color: traceActive && !selected ? 0xffd166 : 0xbaf3ff,
+            color:
+              traceActive && !selected
+                ? light
+                  ? 0xa8710a
+                  : 0xffd166
+                : light
+                  ? 0x167b9f
+                  : 0xbaf3ff,
             transparent: true,
             opacity: 0.95,
             depthWrite: false,
@@ -1163,7 +1215,7 @@ export function ThreeStructureScene({
     }
     runtime.labelByNode = labelByNode;
 
-    if (sceneMode === 'explode' && layout.focus) addExplodeCore(content, layout);
+    if (sceneMode === 'explode' && layout.focus) addExplodeCore(content, layout, light);
     if (sceneMode === 'tensor' && layout.nodes.length === 1) {
       addTensorAxes(content, layout.nodes[0]);
     }
@@ -1180,6 +1232,7 @@ export function ThreeStructureScene({
           edge.id,
           hotNodeIds.has(edge.source) || hotNodeIds.has(edge.target),
           visibleEdgeDiff?.[edge.id] ?? 'unchanged',
+          light,
         );
       }
     }
@@ -1205,6 +1258,7 @@ export function ThreeStructureScene({
     selectedTraceObservation,
     traceHighlightId,
     visibleEdgeDiff,
+    light,
   ]);
 
   if (webglFailed) {

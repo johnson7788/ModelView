@@ -16,6 +16,12 @@
 
 Open a Transformer, follow the query and key projections into Softmax, then replay a PyTorch forward pass. Inspect connections in 2D, open modules in 3D, compare versions, and export SVG, PNG or structured JSON. The current UI is in Chinese.
 
+## Dark and light themes
+
+Use the sun/moon button in the top bar to switch between the dark Neon theme and the light Daybreak theme. Your preference is saved in the browser and restored on the next visit. The 2D canvas, 3D scene, node labels, flow strip and compare page all use the selected theme.
+
+![ModelView Studio — light Daybreak theme](docs/model-workspace-light.png)
+
 ## Quick start
 
 Python 3.11+ · [uv](https://docs.astral.sh/uv/) · Node.js 22.12+ · pnpm 12 · Bash on macOS or Linux
@@ -35,13 +41,13 @@ Open the library URL printed by the script (usually http://127.0.0.1:5173/librar
 
 ## Six examples, no downloads after setup
 
-| Example | Try this |
-| --- | --- |
-| Transformer Demo | Choose **载入并查看**. Double-click the stacked block and inspect Attention. |
+| Example               | Try this                                                                                |
+| --------------------- | --------------------------------------------------------------------------------------- |
+| Transformer Demo      | Choose **载入并查看**. Double-click the stacked block and inspect Attention.            |
 | TinyTextModel v1 & v2 | Load both versions and open **模型对比** to compare shapes, parameters and connections. |
-| TinyAttention | Run a trace in **动态演示** and inspect individual heads in **计算分析**. |
-| TinyMoE | Follow the router and four experts in **分支网络**. |
-| TinyMultimodal | Find where image and text inputs meet. |
+| TinyAttention         | Run a trace in **动态演示** and inspect individual heads in **计算分析**.               |
+| TinyMoE               | Follow the router and four experts in **分支网络**.                                     |
+| TinyMultimodal        | Find where image and text inputs meet.                                                  |
 
 <table>
 <tr><td width="50%"><img src="docs/scene-explode.png" alt="Q K V"><br><b>Attention projections</b></td><td width="50%"><img src="docs/scene-tensor.png" alt="Tensor"><br><b>Tensor and sampled activations</b></td></tr>

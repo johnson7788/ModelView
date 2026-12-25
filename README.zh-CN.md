@@ -16,6 +16,12 @@
 
 打开 Transformer，沿着查询和键的投影找到 Softmax，再逐步回放 PyTorch 的前向计算。用 2D 结构图核对连接，用 3D 视图拆解模块，比较版本差异，并将结果导出为 SVG、PNG 或结构化 JSON。
 
+## 深色与浅色主题
+
+点击右上角的太阳 / 月亮按钮，可在深色「霓虹」与浅色「日间」主题之间切换。主题偏好保存在浏览器中，刷新或下次打开时自动恢复；模型库、2D/3D 画布、节点标签、流程条和模型对比页都会同步适配。
+
+![ModelView Studio 浅色日间主题](docs/model-workspace-light.png)
+
 ## 快速开始
 
 准备 Python 3.11+、[uv](https://docs.astral.sh/uv/)、Node.js 22.12+ 和 pnpm 12。在 macOS 或 Linux 的 Bash 中执行：
@@ -35,13 +41,13 @@ uv sync --locked
 
 ## 六个内置示例，无需另行下载
 
-| 示例 | 推荐操作 |
-| --- | --- |
-| Transformer Demo | 点击「载入并查看」，双击堆叠的 Block，进入 Attention 查看节点解释。 |
-| TinyTextModel v1 和 v2 | 载入两个版本，打开「模型对比」，核对形状、参数和连接变化。 |
-| TinyAttention | 在「动态演示」运行前向 Trace，再到「计算分析」逐头查看注意力热图。 |
-| TinyMoE | 切到「分支网络」，查看路由器、四个专家与汇合点。 |
-| TinyMultimodal | 沿图像和文本两条输入路径定位跨模态注意力。 |
+| 示例                   | 推荐操作                                                            |
+| ---------------------- | ------------------------------------------------------------------- |
+| Transformer Demo       | 点击「载入并查看」，双击堆叠的 Block，进入 Attention 查看节点解释。 |
+| TinyTextModel v1 和 v2 | 载入两个版本，打开「模型对比」，核对形状、参数和连接变化。          |
+| TinyAttention          | 在「动态演示」运行前向 Trace，再到「计算分析」逐头查看注意力热图。  |
+| TinyMoE                | 切到「分支网络」，查看路由器、四个专家与汇合点。                    |
+| TinyMultimodal         | 沿图像和文本两条输入路径定位跨模态注意力。                          |
 
 <table>
 <tr><td width="50%"><img src="docs/scene-explode.png" alt="Q K V"><br><b>注意力内部结构</b></td><td width="50%"><img src="docs/scene-tensor.png" alt="Tensor"><br><b>张量维度与激活样本</b></td></tr>

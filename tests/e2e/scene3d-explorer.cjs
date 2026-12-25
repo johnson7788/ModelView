@@ -153,6 +153,9 @@ async function main() {
     const tensorCard = await page.locator('.scene3d-tensor-card').innerText();
     must(tensorCard.includes('mean') && tensorCard.includes('std'), 'tensor stats card missing');
     must(Number(await stage.getAttribute('data-visible-tensor-count')) === 1, 'tensor focus should show one volume');
+    await page.waitForFunction(
+      () => document.querySelectorAll('.scene3d-three__axis-label').length >= 2,
+    );
     must((await page.locator('.scene3d-three__axis-label').count()) >= 2, 'tensor axis labels missing');
     must((await page.locator('.scene3d-tensor-card__heatmap i').count()) > 0, 'real sample heatmap missing');
     console.log('✓ Tensor mode shows shape, dtype and real activation statistics from Trace');

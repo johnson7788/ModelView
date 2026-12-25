@@ -16,6 +16,7 @@ import { categoryMeta, CATEGORY_META } from '../lib/category';
 import { indexNodes, moduleIds } from '../lib/graph';
 import { DIFF_STATUS_COLOR, projectVisibleEdgeStatus, type DiffOverlay } from '../lib/modelDiff';
 import { useFullscreenElement } from '../lib/useFullscreenElement';
+import { useThemeStore } from '../stores/themeStore';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import type { ModelIR } from '../types/model';
 import {
@@ -58,6 +59,7 @@ export function GraphCanvas({ ir, diff }: GraphCanvasProps) {
   );
   const [nodes, setNodes, onNodesChange] = useNodesState<ModelFlowNode>(layouted.nodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState<ModelFlowEdge>(layouted.edges);
+  const light = useThemeStore((state) => state.theme) === 'light';
 
   useEffect(() => {
     const currentSelection = useWorkspaceStore.getState().selectedNodeId;
@@ -168,20 +170,25 @@ export function GraphCanvas({ ir, diff }: GraphCanvasProps) {
         panOnScroll
         zoomOnDoubleClick={false}
       >
-        <Background variant={BackgroundVariant.Dots} gap={24} size={1.15} color="#1e3a5e" />
+        <Background
+          variant={BackgroundVariant.Dots}
+          gap={24}
+          size={1.15}
+          color={light ? '#8fb1c9' : '#1e3a5e'}
+        />
         <Controls position="bottom-left" showInteractive={false} />
         <MiniMap
           position="bottom-right"
           pannable
           zoomable
-          maskColor="rgba(4, 12, 27, 0.78)"
+          maskColor={light ? 'rgba(225, 239, 250, 0.66)' : 'rgba(4, 12, 27, 0.78)'}
           nodeColor={(node) => {
             const data = node.data as { node?: { category?: string } } | undefined;
             return categoryMeta(data?.node?.category ?? 'other').color;
           }}
           nodeStrokeColor="transparent"
           nodeBorderRadius={4}
-          bgColor="#0a1628"
+          bgColor={light ? '#f5faff' : '#0a1628'}
         />
       </ReactFlow>
 

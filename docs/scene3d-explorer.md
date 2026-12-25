@@ -72,6 +72,17 @@
 - `data-scene-mode`、`data-layout-nodes`、`data-depth-count`、`data-explode-child-count`、
   `data-visible-tensor-count`、`data-branch-points`、`data-trace-index/total` 暴露给验收脚本
 
+## 深色与浅色主题
+
+- 顶部栏的太阳 / 月亮按钮在深色「霓虹」与浅色「日间」间切换，偏好存入
+  `localStorage` 的 `modelview.theme`，并在 `index.html` 首屏前恢复，刷新不闪烁、不丢选择。
+- `src/theme-light.css` 在 `html[data-theme='light']` 下覆盖 `--nv-*` 令牌及页面硬编码表面；
+  模型库、2D 画布、3D 舞台、详情解释、流程条、统计卡、外观/图层浮层和模型对比页同步适配。
+- `GraphCanvas` 的点阵与 minimap 颜色、`ThreeStructureScene` 的灯光、网格线、节点/连线/光晕
+  颜色读取 `themeStore`。切换主题会重建主题色板但保留选中节点、展开模块与当前模式。
+- 深色仍是默认主题；`data-theme` 同时驱动 CSS `color-scheme`，原生 select/checkbox 等控件
+  跟随当前主题。
+
 ## 数据口径纠偏
 
 - 「模型信息 → Block 层数」是顶层 `category=block` 的模块数（无 Block 时退到顶层模块数），

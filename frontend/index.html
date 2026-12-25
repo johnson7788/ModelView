@@ -11,6 +11,12 @@
     <title>ModelView Studio — AI 模型结构可视化</title>
   </head>
   <body>
+    <script>
+      try {
+        const theme = localStorage.getItem('modelview.theme');
+        document.documentElement.dataset.theme = theme === 'light' ? 'light' : 'dark';
+      } catch {}
+    </script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

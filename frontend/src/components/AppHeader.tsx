@@ -2,6 +2,7 @@ import {
   ChartNoAxesColumnIncreasing,
   CircleHelp,
   GitCompareArrows,
+  Moon,
   Network,
   Search,
   Sun,
@@ -10,12 +11,15 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 
 import { BrandMark } from './BrandMark';
+import { useThemeStore } from '../stores/themeStore';
 
 export function AppHeader() {
   const location = useLocation();
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
+  const theme = useThemeStore((state) => state.theme);
+  const toggleTheme = useThemeStore((state) => state.toggleTheme);
 
   useEffect(() => {
     if (!notice) return;
@@ -94,11 +98,15 @@ export function AppHeader() {
         <button
           type="button"
           className="nv-header__icon"
-          aria-label="霓虹暗色主题"
-          title="当前主题：霓虹暗色"
-          onClick={() => setNotice('当前主题：霓虹暗色')}
+          aria-label={theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'}
+          title={theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'}
+          aria-pressed={theme === 'light'}
+          onClick={() => {
+            toggleTheme();
+            setNotice(theme === 'dark' ? '已切换到浅色主题' : '已切换到深色主题');
+          }}
         >
-          <Sun size={19} />
+          {theme === 'dark' ? <Sun size={19} /> : <Moon size={19} />}
         </button>
         <button
           type="button"

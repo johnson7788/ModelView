@@ -211,7 +211,38 @@ async function main() {
       (await page.locator('.model-info-list').innerText()).includes('Block 层数'),
       'model info block-count label missing',
     );
-    console.log('✓ neon workbench default: Three.js 3D scene with 17 nodes and structural playback');
+    console.log('✓ neon workbench default: five stage volumes, structural playback and explanations');
+
+    // Theme toggle should be real, persisted across reloads, and return cleanly to the dark default.
+    assert(
+      (await page.evaluate(() => document.documentElement.dataset.theme)) === 'dark',
+      'default theme is not dark',
+    );
+    await page.getByRole('button', { name: '切换到浅色主题', exact: true }).click();
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+    assert(
+      (await page.evaluate(() => localStorage.getItem('modelview.theme'))) === 'light',
+      'light theme preference was not persisted',
+    );
+    await page.waitForFunction(() => {
+      const body = document.querySelector('.scene3d-three__body');
+      return body ? getComputedStyle(body).backgroundImage.includes('251, 253, 255') : false;
+    });
+    assert((await page.locator('.scene3d-three__label').count()) === 5, 'light theme lost the stage labels');
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.waitForSelector('.scene3d--three canvas.scene3d-three__canvas');
+    await page.waitForFunction(() => document.querySelectorAll('.scene3d-three__label').length === 5);
+    assert(
+      (await page.evaluate(() => document.documentElement.dataset.theme)) === 'light',
+      'light theme did not survive reload',
+    );
+    await page.getByRole('button', { name: '切换到深色主题', exact: true }).click();
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+    assert(
+      (await page.evaluate(() => localStorage.getItem('modelview.theme'))) === 'dark',
+      'dark theme preference was not persisted',
+    );
+    console.log('✓ light theme switch + reload persistence + return to dark');
 
     // The top-bar global search should also find module nodes while in a model workspace.
     await page.getByLabel('全局搜索').fill('Softmax');
@@ -337,7 +368,10 @@ async function main() {
     assert(softmaxExplanation.includes('注意力权重'), 'Softmax explanation role missing');
     assert(softmaxExplanation.includes('相关算子：MatMul · Attention'), 'Softmax related ops missing');
     const inspector = await page.locator('.detail-panel').innerText();
-    assert(inspector.includes('注意力权重（示例）'), 'inspector heatmap section missing');
+    assert(
+      !inspector.includes('注意力权重（示例）'),
+      'ONNX inspector must not present a synthetic attention heatmap',
+    );
     assert(inspector.includes('[batch, 8, 8]'), 'inspector shape missing');
     await page.locator('.detail-tabs button').filter({ hasText: '可视化' }).click();
     assert((await page.locator('.detail-panel').innerText()).includes('float32'), 'inspector dtype missing');
