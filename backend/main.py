@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import time
 import uuid
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -29,10 +30,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     repository.initialize()
     service = ModelService(settings, repository)
 
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        # A process shutdown can orphan jobs still marked "parsing". Do this
+        # only when the server actually starts, not when the module is imported.
+        recovered = service.recover_interrupted_parses()
+        if recovered:
+            logger.warning("recovered_interrupted_parses count=%s", recovered)
+        yield
+
     app = FastAPI(
         title="ModelView Studio API",
         description="AI 模型结构可视化与交互分析平台",
         version="0.1.0",
+        lifespan=lifespan,
     )
     app.state.settings = settings
     app.state.repository = repository

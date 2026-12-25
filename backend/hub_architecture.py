@@ -9,8 +9,10 @@ config-derived rather than parsed from a checkpoint.
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass, field
+from http.client import HTTPException
 from typing import Any, Literal
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlparse
@@ -168,6 +170,10 @@ def _http_get(url: str, timeout: float, limit: int) -> tuple[bytes, str]:
             ) from exc
         raise HubArchitectureError(
             "HUB_FETCH_FAILED", f"远程仓库返回 HTTP {exc.code}，暂时无法读取元数据。"
+        ) from exc
+    except HTTPException as exc:
+        raise HubArchitectureError(
+            "HUB_FETCH_FAILED", f"远程仓库返回了无法解析的 HTTP 响应：{str(exc)[:180]}"
         ) from exc
     except (URLError, TimeoutError, OSError) as exc:
         raise HubArchitectureError(
@@ -440,6 +446,8 @@ def _first_int(source: dict[str, Any], *keys: str, default: int = 0) -> int:
         if isinstance(value, bool) or value is None:
             continue
         if isinstance(value, (int, float)):
+            if isinstance(value, float) and not math.isfinite(value):
+                continue
             return int(value)
     return default
 
@@ -452,20 +460,33 @@ def _first_bool(source: dict[str, Any], *keys: str, default: bool = False) -> bo
     return default
 
 
-def _text_config(config: dict[str, Any]) -> dict[str, Any]:
-    for key in ("text_config", "language_config", "llm_config", "transformer_config"):
-        value = config.get(key)
-        if isinstance(value, dict):
+def _find_named_dict(
+    config: dict[str, Any], names: tuple[str, ...], depth: int = 0
+) -> dict[str, Any] | None:
+    for name in names:
+        value = config.get(name)
+        if isinstance(value, dict) and value:
             return value
+    if depth > 0:
+        for value in config.values():
+            if isinstance(value, dict) and value:
+                found = _find_named_dict(value, names, depth - 1)
+                if found is not None:
+                    return found
+    return None
+
+
+def _text_config(config: dict[str, Any]) -> dict[str, Any]:
+    found = _find_named_dict(
+        config, ("text_config", "language_config", "llm_config", "transformer_config"), depth=2
+    )
+    if found is not None:
+        return found
     return config
 
 
 def _vision_config(config: dict[str, Any]) -> dict[str, Any] | None:
-    for key in ("vision_config", "vision_tower_config"):
-        value = config.get(key)
-        if isinstance(value, dict) and value:
-            return value
-    return None
+    return _find_named_dict(config, ("vision_config", "vision_tower_config"), depth=2)
 
 
 def _family(model_type: str, architectures: list[str], expert_count: int) -> str:
@@ -486,11 +507,14 @@ def _family(model_type: str, architectures: list[str], expert_count: int) -> str
 def _architecture_fields(config: dict[str, Any]) -> dict[str, Any]:
     text = _text_config(config)
     vision = _vision_config(config)
-    architectures = [
-        str(item)
-        for item in (config.get("architectures") or text.get("architectures") or [])
-        if isinstance(item, str)
-    ]
+    raw_architectures = config.get("architectures") or text.get("architectures") or []
+    if isinstance(raw_architectures, str):
+        raw_architectures = [raw_architectures]
+    architectures = (
+        [str(item) for item in raw_architectures if isinstance(item, str)]
+        if isinstance(raw_architectures, list)
+        else []
+    )
     hidden = _first_int(text, "hidden_size", "d_model", "n_embd", "dim", default=0)
     layers = _first_int(text, "num_hidden_layers", "n_layer", "num_layers", "n_layers", default=0)
     heads = _first_int(text, "num_attention_heads", "n_head", "n_heads", default=0)
@@ -535,8 +559,33 @@ def _architecture_fields(config: dict[str, Any]) -> dict[str, Any]:
             "从 config.json 里没有找到 hidden_size / num_hidden_layers 等 Transformer 结构字段，"
             "当前推导器只支持 decoder-only / multimodal Transformer 配置。",
         )
+    if heads <= 0:
+        raise HubArchitectureError(
+            "UNSUPPORTED_CONFIG",
+            "从 config.json 里没有找到有效的 num_attention_heads，无法推导注意力结构。",
+        )
+    if kv_heads <= 0:
+        kv_heads = heads
+    if head_dim <= 0:
+        head_dim = hidden // heads
+    if head_dim <= 0:
+        raise HubArchitectureError(
+            "UNSUPPORTED_CONFIG", "config.json 中的 hidden_size / num_attention_heads 无法导出有效 head_dim。"
+        )
     if vocab <= 0:
-        vocab = _first_int(text, "num_classes", default=0)
+        vocab = _first_int(text, "num_classes", "num_labels", default=0)
+        if vocab <= 0:
+            vocab = _first_int(config, "vocab_size", "num_classes", "num_labels", default=0)
+    if vocab <= 0:
+        raise HubArchitectureError(
+            "UNSUPPORTED_CONFIG",
+            "从 config.json 里没有找到 vocab_size；缺少词表规模时无法可靠推导 embedding 与 LM head。",
+        )
+    if experts > 0 and (active_experts <= 0 or active_experts > experts):
+        raise HubArchitectureError(
+            "UNSUPPORTED_CONFIG",
+            "config.json 中 num_experts_per_tok 必须大于 0 且不能超过路由专家总数。",
+        )
     if words := _as_dict(text.get("word_embeddings")):
         hidden = hidden or _first_int(words, "dim", default=0)
     model_type = str(text.get("model_type") or config.get("model_type") or "unknown")
@@ -652,7 +701,7 @@ def estimate_parameters(fields: dict[str, Any]) -> dict[str, Any]:
     shared = fields["shared"]
     active_experts = fields["active_experts"]
     moe_width = fields["moe_ffn"]
-    dense_layers = 0
+    dense_layers = layers
     if experts:
         first_dense = _first_int(text, "first_k_dense_replace", "num_dense_layers", default=0)
         dense_layers = min(layers, max(0, first_dense))

@@ -16,6 +16,7 @@ from backend.core.errors import ApiError, ParseFailure
 from backend.example_catalog import EXAMPLE_BY_SLUG, EXAMPLE_SPECS, ExampleSpec, examples_root
 from backend.hub_architecture import (
     HubArchitectureError,
+    HubSnapshot,
     build_architecture_ir,
     fetch_hub_snapshot,
 )
@@ -352,6 +353,12 @@ class ModelService:
         except HubArchitectureError as exc:
             raise ApiError(exc.status_code, exc.code, exc.message) from exc
 
+        with self._state_lock:
+            return self._store_hub_snapshot(snapshot)
+
+    def _store_hub_snapshot(self, snapshot: HubSnapshot) -> ModelRecord:
+        """Persist one fetched snapshot; the caller holds the state lock."""
+
         config_digest = hashlib.sha256(snapshot.config_bytes).hexdigest()
         model_id = "arch-" + hashlib.sha256(
             f"{snapshot.provider}:{snapshot.repo_id}:{config_digest}".encode()
@@ -370,6 +377,14 @@ class ModelService:
             raise ApiError(exc.status_code, exc.code, exc.message) from exc
 
         model_dir = self.settings.model_dir(model_id)
+        if model_dir.exists():
+            # The deterministic id has no usable record (for example after a
+            # crash between mkdir and INSERT). It is safe to rebuild it.
+            root = self.settings.models_dir.resolve()
+            target = model_dir.resolve()
+            if target.parent != root:
+                raise ApiError(500, "INVALID_STORAGE_PATH", "模型存储路径异常，已拒绝覆盖。")
+            shutil.rmtree(target)
         model_dir.mkdir(parents=True, exist_ok=False)
         try:
             content_files: list[tuple[str, bytes, str, str]] = [
@@ -439,6 +454,32 @@ class ModelService:
         if updated is None:
             raise ApiError(404, "MODEL_NOT_FOUND", "找不到该模型，可能已被删除。")
         return updated
+
+    def begin_parse(self, model_id: str) -> tuple[ModelRecord, bool]:
+        """Atomically claim the parse job so one model is never queued twice."""
+
+        with self._state_lock:
+            record = self.get_model_or_404(model_id)
+            if record.format == "architecture" and record.parse_status == "parsed":
+                return record, False
+            if record.parse_status == "parsing":
+                return record, False
+            return self.mark_parsing(model_id), True
+
+    def recover_interrupted_parses(self) -> int:
+        """Release parse jobs orphaned by a previous process shutdown."""
+
+        parse_error = ParseError(
+            code="PARSE_INTERRUPTED",
+            message="服务重启导致解析中断，请点击重试继续解析。",
+        )
+        count = 0
+        with self._state_lock:
+            for record in self.repository.list():
+                if record.parse_status == "parsing":
+                    self.repository.set_parse_state(record.id, "failed", parse_error=parse_error)
+                    count += 1
+        return count
 
     def parse_model(self, model_id: str) -> None:
         """Parse a model in the background. Safe to call after the model is deleted."""

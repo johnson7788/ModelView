@@ -1,16 +1,20 @@
 from __future__ import annotations
 
 import json
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
 from backend.hub_architecture import (
     HubArchitectureError,
     HubSnapshot,
+    _http_get,
     build_architecture_ir,
     fetch_hub_snapshot,
     parse_hub_reference,
 )
+from backend.schemas.api import ArchitectureImportRequest
 from backend.schemas.validation import validate_model_ir
 
 
@@ -85,6 +89,20 @@ def _snapshot() -> HubSnapshot:
         weight_bytes=510296712944,
         file_count=86,
         code_candidates=["inference/model.py"],
+    )
+
+
+def _snapshot_with_config(config: dict) -> HubSnapshot:
+    config_bytes = json.dumps(config).encode("utf-8")
+    return HubSnapshot(
+        provider="huggingface",
+        repo_id="org/test-config",
+        revision="main",
+        source_url="https://huggingface.co/org/test-config",
+        resolved_endpoint="https://hf-mirror.com",
+        config_url="https://hf-mirror.com/org/test-config/resolve/main/config.json",
+        config=config,
+        config_bytes=config_bytes,
     )
 
 
@@ -187,10 +205,106 @@ def test_dense_llama_config_falls_back_to_gqa_without_moe():
     assert info["family"] == "LLaMA"
     assert info["attention_type"] == "Grouped-Query Attention"
     assert info["expert_count"] is None
+    assert info["parameter_estimate"]["total"] == 21792
+    assert info["parameter_estimate"]["active"] == 21792
+    assert info["parameter_estimate"]["dense_layers"] == 2
+    assert info["parameter_estimate"]["moe_layers"] == 0
     assert info["parameter_estimate"]["total"] == ir.summary.total_parameters
     assert "Decoder stack ×2" in {node.name for node in ir.nodes}
     assert all("moe" not in node.id for node in ir.nodes)
     assert any("Grouped-Query Attention" in text for text in info["features"])
+
+
+def test_nested_thinker_config_and_non_list_architectures_are_safe():
+    config = {
+        "architectures": 1,
+        "model_type": "qwen3_omni",
+        "thinker_config": {
+            "text_config": {
+                "model_type": "qwen3_omni_text",
+                "hidden_size": 16,
+                "intermediate_size": 32,
+                "num_hidden_layers": 2,
+                "num_attention_heads": 4,
+                "num_key_value_heads": 2,
+                "vocab_size": 256,
+            },
+            "vision_config": {
+                "num_hidden_layers": 1,
+                "hidden_size": 8,
+                "num_attention_heads": 2,
+                "intermediate_size": 16,
+            },
+        },
+    }
+    ir, info = build_architecture_ir(
+        _snapshot_with_config(config), "arch-nested", "nested", "config"
+    )
+    validate_model_ir(ir)
+    assert info["family"] == "Qwen"
+    assert info["architectures"] == []
+    assert info["hidden_size"] == 16
+    assert info["layer_count"] == 2
+    assert info["vision"]["layer_count"] == 1
+
+
+def test_non_finite_config_values_raise_a_clear_hub_error():
+    config = _deepseek_config()
+    config["text_config"]["hidden_size"] = float("nan")
+    with pytest.raises(HubArchitectureError) as excinfo:
+        build_architecture_ir(_snapshot_with_config(config), "arch-nan", "bad", "config")
+    assert excinfo.value.code == "UNSUPPORTED_CONFIG"
+
+
+def test_http_protocol_error_becomes_structured_hub_error(monkeypatch):
+    import http.client
+    from backend import hub_architecture as module
+
+    def broken_urlopen(*args, **kwargs):
+        raise http.client.BadStatusLine("GARBAGE")
+
+    monkeypatch.setattr(module, "urlopen", broken_urlopen)
+    with pytest.raises(HubArchitectureError) as excinfo:
+        _http_get("https://huggingface.co/api/models/x/y", timeout=1, limit=100)
+    assert excinfo.value.code == "HUB_FETCH_FAILED"
+
+
+def test_hub_import_recovers_an_orphan_directory(client, app, monkeypatch):
+    import backend.service as service_module
+
+    monkeypatch.setattr(service_module, "fetch_hub_snapshot", lambda *args, **kwargs: _snapshot())
+    first = client.post("/api/architecture/import", json={"reference": DEEPSEEK_URL})
+    assert first.status_code == 200
+    model_id = first.json()["id"]
+
+    repository = app.state.repository
+    settings = app.state.settings
+    assert repository.delete(model_id)
+    assert (settings.model_dir(model_id) / "ir.json").is_file()
+
+    second = client.post("/api/architecture/import", json={"reference": DEEPSEEK_URL})
+    assert second.status_code == 200, second.text
+    assert second.json()["id"] == model_id
+    assert client.get("/api/models").json()["total"] == 1
+
+
+def test_concurrent_hub_imports_are_idempotent(app, monkeypatch):
+    import backend.service as service_module
+
+    service = app.state.service
+    monkeypatch.setattr(service_module, "fetch_hub_snapshot", lambda *args, **kwargs: _snapshot())
+    original_build = service_module.build_architecture_ir
+
+    def slow_build(*args, **kwargs):
+        time.sleep(0.12)
+        return original_build(*args, **kwargs)
+
+    monkeypatch.setattr(service_module, "build_architecture_ir", slow_build)
+    payload = ArchitectureImportRequest(reference=DEEPSEEK_URL, provider="auto")
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        records = list(pool.map(lambda _: service.import_hub_architecture(payload), range(4)))
+    assert len({record.id for record in records}) == 1
+    assert len(service.list_models()) == 1
 
 
 def test_modelscope_fetch_reads_only_config_and_index(monkeypatch):

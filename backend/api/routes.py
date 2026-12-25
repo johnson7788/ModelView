@@ -86,13 +86,9 @@ async def parse_model(
     model_id: str, request: Request, background_tasks: BackgroundTasks
 ) -> ModelRecord:
     service = _service(request)
-    record = service.get_model_or_404(model_id)
-    if record.format == "architecture" and record.parse_status == "parsed":
-        return record
-    if record.parse_status == "parsing":
-        return record
-    record = service.mark_parsing(model_id)
-    background_tasks.add_task(service.parse_model, model_id)
+    record, should_queue = service.begin_parse(model_id)
+    if should_queue:
+        background_tasks.add_task(service.parse_model, model_id)
     return record
 
 

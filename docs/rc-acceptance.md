@@ -20,7 +20,7 @@ ResNet-50 与官方 BERT / T5 架构已完成有限验收；用户自有 Reactio
 
 ## 测试证据
 
-- 后端 `pytest`：**55 passed**（含 3 项可选真实架构测试、11 项内置示例测试、5 项 Hub 配置推导测试；未安装可选依赖时真实架构 3 项 skip）。
+- 后端 `pytest`：**62 passed**（含 3 项可选真实架构测试、11 项内置示例测试、10 项 Hub 配置推导/并发恢复测试；未安装可选依赖时真实架构 3 项 skip）。
 - 前端 `pnpm test`：**51 passed**，含 1000 / 5000 节点性能回归、uncertain 传播、union 端点、
   节点解释词典匹配与示例 op_type 全覆盖、阶段体积 / 拆解 / Tensor / 分支布局、
   Worker threshold 与持久化测试。

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -184,3 +185,34 @@ def test_not_found_and_request_id_are_structured(client):
     no_body = client.post("/api/models")
     assert no_body.status_code == 422
     assert error_code(no_body) == "INVALID_REQUEST"
+
+
+def test_restart_recovers_orphaned_parsing_state(tmp_path: Path, demo_onnx_bytes: bytes):
+    settings = Settings(data_dir=tmp_path / "restart", parse_timeout_seconds=10, log_level="WARNING")
+    first_app = create_app(settings)
+    with TestClient(first_app) as first_client:
+        uploaded = upload_demo(first_client, demo_onnx_bytes)
+        assert uploaded.status_code == 201
+        model_id = uploaded.json()["id"]
+        first_app.state.repository.set_parse_state(model_id, "parsing")
+
+    restarted = create_app(settings)
+    with TestClient(restarted) as client:
+        record = client.get(f"/api/models/{model_id}").json()
+        assert record["parse_status"] == "failed"
+        assert record["parse_error"]["code"] == "PARSE_INTERRUPTED"
+        assert error_code(client.get(f"/api/models/{model_id}/ir")) == "MODEL_PARSE_FAILED"
+        retry = client.post(f"/api/models/{model_id}/parse")
+        assert retry.status_code == 202
+        assert client.get(f"/api/models/{model_id}").json()["parse_status"] == "parsed"
+
+
+def test_parse_claim_is_atomic(client, app, demo_onnx_bytes):
+    uploaded = upload_demo(client, demo_onnx_bytes)
+    model_id = uploaded.json()["id"]
+    service = app.state.service
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        claims = list(pool.map(lambda _: service.begin_parse(model_id), range(6)))
+    assert sum(should_queue for _, should_queue in claims) == 1
+    assert {record.id for record, _ in claims} == {model_id}
+    assert client.get(f"/api/models/{model_id}").json()["parse_status"] == "parsing"

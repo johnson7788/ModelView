@@ -121,6 +121,10 @@ POST /api/models/{id}/parse（202） ──► 后台任务 ModelService.parse_m
 
 - `ModelService` 使用 SQLite 维护 `uploaded → parsing → parsed | failed`。
   后台任务失败时写稳定的 `ParseError{code,message}`，前端展示并允许 `POST /parse` 重试。
+- `ModelService.begin_parse` 用状态锁原子 claim 解析任务，同一模型不会被并发请求启动两份
+  worker。FastAPI lifespan 启动时把上次进程遗留的 `parsing` 记录转为 failed
+  `PARSE_INTERRUPTED`，使模型可重试而不是永久轮询。Hub 配置导入的持久化也在同一状态锁内，
+  并会回收没有数据库记录的确定性 id 孤儿目录。
 - ONNX 在 `backend.parsers.runner.parse_onnx_isolated` 启动的**新 Python 子进程**中解析：
   干净的最小环境变量、6 分钟默认超时、20,000 节点上限、独立结果文件。
   worker 崩溃/超时/无效 ONNX 会变成结构化错误，不会拖垮 API 进程。

@@ -1612,6 +1612,19 @@ a {
   box-shadow: 0 0 18px rgba(31, 126, 255, 0.12);
 }
 
+.nv-import-tabs button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.nv-import-tabs button:disabled:hover {
+  color: var(--nv-text-3);
+}
+
+.nv-import-tabs button.is-active:disabled:hover {
+  color: var(--nv-text);
+}
+
 .pytorch-upload .upload-panel__lead {
   margin-bottom: 13px;
 }

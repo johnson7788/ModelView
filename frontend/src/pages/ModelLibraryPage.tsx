@@ -1,6 +1,6 @@
 import { ArrowUpRight, Database, Globe2, RefreshCw, Search, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 
 import { ModelCard } from '../components/ModelCard';
 import { ArchitectureHubPanel } from '../components/ArchitectureHubPanel';
@@ -37,6 +37,7 @@ function resolveUploadState(state: UploadState, models: ModelRecord[]): UploadSt
 
 export function ModelLibraryPage() {
   const [searchParams] = useSearchParams();
+  const location = useLocation();
   const query = (searchParams.get('q') ?? '').trim();
   const [models, setModels] = useState<ModelRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -49,11 +50,31 @@ export function ModelLibraryPage() {
   const [examplesOpen, setExamplesOpen] = useState(false);
   const [modelsOpen, setModelsOpen] = useState(true);
   const uploadColumnRef = useRef<HTMLDivElement>(null);
+  const modelsRequestSeq = useRef(0);
+
+  const displayedUploadState = useMemo(
+    () => resolveUploadState(uploadState, models),
+    [uploadState, models],
+  );
+  const uploadInProgress =
+    displayedUploadState.phase === 'uploading' || displayedUploadState.phase === 'parsing';
+
+  function selectImportMode(mode: 'onnx' | 'pytorch' | 'architecture') {
+    if (uploadInProgress) return;
+    setImportMode(mode);
+    setUploadState({ phase: 'idle' });
+  }
 
   function openImport(mode: 'onnx' | 'pytorch' | 'architecture') {
-    setImportMode(mode);
+    if (uploadInProgress && importMode !== mode) {
+      setNotice('当前导入仍在进行，请等待完成后再切换导入方式。');
+    } else {
+      if (!uploadInProgress) {
+        setImportMode(mode);
+        setUploadState({ phase: 'idle' });
+      }
+    }
     setImportOpen(true);
-    setUploadState({ phase: 'idle' });
     window.requestAnimationFrame(() => {
       uploadColumnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
@@ -63,15 +84,20 @@ export function ModelLibraryPage() {
     openImport('architecture');
   }
 
-  const refreshModels = useCallback(async () => {
+  const refreshModels = useCallback(async (): Promise<boolean> => {
+    const requestSeq = ++modelsRequestSeq.current;
     try {
       const response = await listModels();
+      if (requestSeq !== modelsRequestSeq.current) return false;
       setModels(response.items);
       setLoadError(null);
+      return true;
     } catch (error) {
+      if (requestSeq !== modelsRequestSeq.current) return false;
       setLoadError(toErrorMessage(error));
+      return false;
     } finally {
-      setLoading(false);
+      if (requestSeq === modelsRequestSeq.current) setLoading(false);
     }
   }, []);
 
@@ -81,7 +107,9 @@ export function ModelLibraryPage() {
     void refreshModels();
   }, [refreshModels]);
 
-  const hasParsing = models.some((model) => model.parse_status === 'parsing');
+  const hasParsing =
+    models.some((model) => model.parse_status === 'parsing') ||
+    displayedUploadState.phase === 'parsing';
   useEffect(() => {
     if (!hasParsing) return;
     const timer = window.setInterval(() => {
@@ -92,9 +120,10 @@ export function ModelLibraryPage() {
 
   useEffect(() => {
     // A global header search navigates to /library?q=…; make sure results are visible.
+    // location.key changes even when the same query is resubmitted.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (query) setModelsOpen(true);
-  }, [query]);
+  }, [query, location.key]);
 
   const stats = useMemo(() => {
     const parsed = models.filter((model) => model.parse_status === 'parsed');
@@ -123,11 +152,6 @@ export function ModelLibraryPage() {
         .includes(needle),
     );
   }, [models, query]);
-
-  const displayedUploadState = useMemo(
-    () => resolveUploadState(uploadState, models),
-    [uploadState, models],
-  );
 
   const handleUpload = useCallback(
     async (file: File, name: string, version: string): Promise<boolean> => {
@@ -202,6 +226,7 @@ export function ModelLibraryPage() {
     setBusyModelId(modelId);
     try {
       await deleteModel(modelId);
+      modelsRequestSeq.current += 1;
       setModels((current) => current.filter((model) => model.id !== modelId));
       setUploadState((current) => (current.modelId === modelId ? { phase: 'idle' } : current));
     } catch (error) {
@@ -282,10 +307,8 @@ export function ModelLibraryPage() {
                   role="tab"
                   aria-selected={importMode === 'onnx'}
                   className={importMode === 'onnx' ? 'is-active' : ''}
-                  onClick={() => {
-                    setImportMode('onnx');
-                    setUploadState({ phase: 'idle' });
-                  }}
+                  disabled={uploadInProgress}
+                  onClick={() => selectImportMode('onnx')}
                 >
                   ONNX
                 </button>
@@ -294,10 +317,8 @@ export function ModelLibraryPage() {
                   role="tab"
                   aria-selected={importMode === 'pytorch'}
                   className={importMode === 'pytorch' ? 'is-active' : ''}
-                  onClick={() => {
-                    setImportMode('pytorch');
-                    setUploadState({ phase: 'idle' });
-                  }}
+                  disabled={uploadInProgress}
+                  onClick={() => selectImportMode('pytorch')}
                 >
                   PyTorch / Safetensors
                 </button>
@@ -306,11 +327,13 @@ export function ModelLibraryPage() {
                   role="tab"
                   aria-selected={importMode === 'architecture'}
                   className={importMode === 'architecture' ? 'is-active' : ''}
-                  title="只读取 config.json 和可选索引，不下载权重"
-                  onClick={() => {
-                    setImportMode('architecture');
-                    setUploadState({ phase: 'idle' });
-                  }}
+                  title={
+                    uploadInProgress
+                      ? '当前导入仍在进行，完成后可切换'
+                      : '只读取 config.json 和可选索引，不下载权重'
+                  }
+                  disabled={uploadInProgress}
+                  onClick={() => selectImportMode('architecture')}
                 >
                   ModelScope 或 Hugging Face 导入
                 </button>
