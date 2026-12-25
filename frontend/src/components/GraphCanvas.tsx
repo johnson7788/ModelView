@@ -9,12 +9,13 @@ import {
   useReactFlow,
   type NodeTypes,
 } from '@xyflow/react';
-import { Expand, Layers, Maximize2, Shrink } from 'lucide-react';
+import { Expand, Layers, Maximize2, Minimize2, Scan, Shrink } from 'lucide-react';
 import { useCallback, useEffect, useMemo } from 'react';
 
 import { categoryMeta, CATEGORY_META } from '../lib/category';
 import { indexNodes, moduleIds } from '../lib/graph';
 import { DIFF_STATUS_COLOR, projectVisibleEdgeStatus, type DiffOverlay } from '../lib/modelDiff';
+import { useFullscreenElement } from '../lib/useFullscreenElement';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import type { ModelIR } from '../types/model';
 import {
@@ -48,6 +49,7 @@ export function GraphCanvas({ ir, diff }: GraphCanvasProps) {
   const toggleModule = useWorkspaceStore((state) => state.toggleModule);
   const setExpandedModules = useWorkspaceStore((state) => state.setExpandedModules);
   const { fitView } = useReactFlow<ModelFlowNode, ModelFlowEdge>();
+  const { ref: stageRef, isFullscreen, toggleFullscreen } = useFullscreenElement<HTMLDivElement>();
 
   const layouted = useMemo(() => layoutFlowGraph(ir, expandedModules), [ir, expandedModules]);
   const visibleEdgeDiff = useMemo(
@@ -110,6 +112,13 @@ export function GraphCanvas({ ir, diff }: GraphCanvasProps) {
     void fitView({ padding: 0.14, maxZoom: 0.95, duration: 320 });
   }, [fitView]);
 
+  useEffect(() => {
+    // Fullscreen changes the viewport dimensions; re-fit after layout settles
+    // so the graph is not left off-center or tiny after entering/leaving.
+    const timer = window.setTimeout(focusAll, 120);
+    return () => window.clearTimeout(timer);
+  }, [focusAll, isFullscreen]);
+
   const handleExpandAll = useCallback(() => {
     setExpandedModules(Object.fromEntries(moduleIds(ir).map((id) => [id, true])));
     window.setTimeout(focusAll, 120);
@@ -121,7 +130,11 @@ export function GraphCanvas({ ir, diff }: GraphCanvasProps) {
   }, [setExpandedModules, focusAll]);
 
   return (
-    <div className="graph-stage">
+    <div
+      className={`graph-stage${isFullscreen ? ' is-fullscreen' : ''}`}
+      ref={stageRef}
+      data-fullscreen={isFullscreen ? 'true' : 'false'}
+    >
       <ReactFlow<ModelFlowNode, ModelFlowEdge>
         nodes={nodes}
         edges={edges}
@@ -205,7 +218,17 @@ export function GraphCanvas({ ir, diff }: GraphCanvasProps) {
             aria-label="适应画布"
             title="适应画布"
           >
-            <Maximize2 size={15} />
+            <Scan size={15} />
+          </button>
+          <button
+            type="button"
+            className="graph-tool"
+            onClick={() => void toggleFullscreen()}
+            aria-label={isFullscreen ? '退出全屏，返回 2D 结构' : '全屏查看 2D 结构'}
+            title={isFullscreen ? '退出全屏（Esc）' : '全屏查看 2D 结构'}
+            aria-pressed={isFullscreen}
+          >
+            {isFullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
           </button>
         </div>
       </div>

@@ -215,6 +215,69 @@ async function main() {
     assert((await nodeRectsOverlap(page)).length === 0, 'initial layout has overlapping nodes');
     console.log('✓ initial 2D graph: 6 visible nodes, collapsed blocks, no overlaps');
 
+    // The Maximize2 control is a real fullscreen toggle (not only fitView).
+    const fullscreenViewport = page.viewportSize();
+    const graphStage = page.locator('.graph-stage');
+    await page.locator('.graph-tool[aria-label="全屏查看 2D 结构"]').click();
+    await page.waitForFunction(
+      () => document.querySelector('.graph-stage')?.dataset.fullscreen === 'true',
+      null,
+      { timeout: 8000 },
+    );
+    const fullscreenBox = await graphStage.boundingBox();
+    assert(
+      fullscreenBox &&
+        Math.abs(fullscreenBox.width - fullscreenViewport.width) <= 1 &&
+        Math.abs(fullscreenBox.height - fullscreenViewport.height) <= 1,
+      '2D fullscreen did not fill the viewport',
+    );
+    assert(
+      await page.evaluate(() => {
+        const stage = document.querySelector('.graph-stage');
+        return document.fullscreenElement === stage || stage.classList.contains('is-fullscreen');
+      }),
+      '2D fullscreen state is not active',
+    );
+    assert(
+      (await page.locator('.graph-tool[aria-pressed="true"]').getAttribute('aria-label')) ===
+        '退出全屏，返回 2D 结构',
+      'fullscreen button did not switch to exit state',
+    );
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(
+      () => document.querySelector('.graph-stage')?.dataset.fullscreen === 'false',
+      null,
+      { timeout: 4000 },
+    );
+    assert(
+      !(await page.evaluate(() => Boolean(document.fullscreenElement))),
+      'Escape did not leave 2D fullscreen',
+    );
+    await page.waitForTimeout(450);
+
+    // Some embedded webviews reject requestFullscreen(): the CSS viewport
+    // fallback must still toggle and exit with Escape.
+    await page.evaluate(() => {
+      Element.prototype.requestFullscreen = () => Promise.reject(new Error('blocked in test'));
+    });
+    await page.locator('.graph-tool[aria-label="全屏查看 2D 结构"]').click();
+    await page.waitForFunction(
+      () => document.querySelector('.graph-stage')?.dataset.fullscreen === 'true',
+      null,
+      { timeout: 4000 },
+    );
+    assert(
+      await graphStage.evaluate((element) => element.classList.contains('is-fullscreen')),
+      'CSS fullscreen fallback did not activate',
+    );
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(
+      () => document.querySelector('.graph-stage')?.dataset.fullscreen === 'false',
+      null,
+      { timeout: 4000 },
+    );
+    console.log('✓ 2D fullscreen fills viewport, switches exit state, and exits via Esc; CSS fallback works');
+
     // Expand Block 1 using the outline chevron; its nested Attention stays collapsed.
     await page.locator('.outline-chevron[aria-label="展开 Transformer block"]').click();
     await waitForNodeCount(page, 17);

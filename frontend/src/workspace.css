@@ -846,6 +846,22 @@
     linear-gradient(180deg, rgba(8, 22, 43, 0.84), rgba(5, 15, 30, 0.95));
 }
 
+.graph-stage:fullscreen {
+  width: 100vw;
+  height: 100vh;
+  border-radius: 0;
+}
+
+.graph-stage.is-fullscreen {
+  position: fixed;
+  z-index: 200;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  border-radius: 0;
+}
+
 .graph-stage .react-flow {
   background: transparent;
   font-family: var(--nv-sans);
@@ -1019,6 +1035,12 @@
 }
 
 .graph-tool:hover {
+  border-color: rgba(92, 186, 255, 0.68);
+  background: rgba(19, 53, 99, 0.78);
+  color: #f0fbff;
+}
+
+.graph-tool[aria-pressed='true'] {
   border-color: rgba(92, 186, 255, 0.68);
   background: rgba(19, 53, 99, 0.78);
   color: #f0fbff;

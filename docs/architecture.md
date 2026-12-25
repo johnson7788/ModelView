@@ -280,6 +280,12 @@ V0.3 另行加入 Three.js（`three@0.162`）用于交互式 3D 场景。
 - **默认选择与视图**：载入模型后自动选中第一个 Attention 模块，展开其祖先 Block，
   让细节面板、模块树高亮和 3D 舞台保持一致；默认展示 3D 结构，点击「2D 结构图」或搜索
   会聚焦选中节点；点击「折叠全部模块」回到 6 个顶层节点的全局 2D 概览。
+- **2D 画布工具栏**：右上角依次为展开全部、折叠全部、适应画布、全屏。全屏由
+  [useFullscreenElement.ts](../frontend/src/lib/useFullscreenElement.ts) 驱动：优先调用
+  元素级 `requestFullscreen`（事件同步 `document.fullscreenElement`），被浏览器拒绝或环境
+  不支持时退回 `is-fullscreen` 固定视口层；两种模式都能用按钮或 Esc 退出。状态变化后延迟
+  调用 `fitView`，让当前可见节点重新适配放大的视口，退出后恢复原画幅。原先带 `Maximize2`
+  图标却只做 `fitView` 的按钮已改为「适应画布」并使用 `Scan` 图标，避免被误认为全屏。
 
 ### 5.2 Three.js 3D 结构探索（V0.3）
 
