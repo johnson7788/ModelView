@@ -1,0 +1,366 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "opTypes": ["Softmax", "softmax"],
+      "label": "Softmax · 归一化指数",
+      "summary": "把一组实数（logits）取指数后除以总和，得到非负、总和为 1 的概率分布。",
+      "role": "在注意力里把 QKᵀ 的打分按 key 维归一化为注意力权重；分类模型也常用它把 logits 变成类别概率。",
+      "cues": ["看 dim / axis 属性：通常作用在最后一维或序列维", "归一化后每一行权重之和应为 1"],
+      "related": ["MatMul", "Attention"]
+    },
+    {
+      "opTypes": ["MatMul", "matmul"],
+      "label": "MatMul · 矩阵乘法",
+      "summary": "批量矩阵乘法：左矩阵的每一行与右矩阵的每一列做点积，输出新的矩阵。",
+      "role": "注意力里的 QKᵀ 打分、对 V 的加权求和，以及 Linear 的核心运算都是它；它负责混合特征通道。",
+      "cues": ["检查左右输入最后两维能否相乘", "ONNX 的 Linear 常被拆成 MatMul + Add"],
+      "related": ["Linear", "Attention"]
+    },
+    {
+      "opTypes": ["Linear", "linear"],
+      "label": "Linear · 线性变换",
+      "summary": "对最后一维做仿射变换 y = xWᵀ + b（bias 可选），把特征投影到新的隐藏维。",
+      "role": "注意力的 Q/K/V 和输出投影、FFN 的两层线性层以及分类头都会用到它，通常是参数量最集中的节点。",
+      "cues": [
+        "参数量通常约为 in_features × out_features",
+        "有 bias 时还会多一长度为 out_features 的参数"
+      ],
+      "related": ["MatMul", "FFN"]
+    },
+    {
+      "opTypes": ["LayerNorm", "LayerNormalization", "layer_norm"],
+      "label": "LayerNorm · 层归一化",
+      "summary": "对每个 token 的特征组计算均值和方差并归一化，再用可学习的缩放与偏置校正。",
+      "role": "稳定隐藏状态的数值分布，几乎每个 Transformer 的 Attention / FFN 子层都会用到。",
+      "cues": [
+        "看 normalized_shape / axis 是否等于隐藏维 d_model",
+        "与 BatchNorm 不同：它沿每个 token 的特征维统计，不跨 batch"
+      ],
+      "related": ["TransformerBlock", "BatchNorm"]
+    },
+    {
+      "opTypes": ["BatchNorm", "BatchNormalization"],
+      "label": "BatchNorm · 批归一化",
+      "summary": "在训练时按 batch 维统计均值、方差并归一化，再应用可学习的缩放和偏置。",
+      "role": "稳定神经网络激活分布；卷积网络里很常见。推理时使用运行统计量。",
+      "cues": [
+        "看 running_mean / running_var 等缓冲量",
+        "BatchNorm 与 LayerNorm 的归一化维度和训练行为不同"
+      ]
+    },
+    {
+      "opTypes": ["Relu", "ReLU", "relu"],
+      "label": "ReLU · 修正线性单元",
+      "summary": "逐元素激活 max(0, x)：把负数变成 0，正数保持不变。",
+      "role": "在线性层之间加入非线性，让网络能够表达更复杂的函数；经典 FFN 中很常见。",
+      "cues": ["输出里不应出现负数", "与 GELU 相比更稀疏、计算更简单"]
+    },
+    {
+      "opTypes": ["GELU", "GeLU", "gelu"],
+      "label": "GELU · 高斯误差线性单元",
+      "summary": "x · Φ(x)：用平滑的门控曲线代替 ReLU 的硬截断，负值不会全部变成 0。",
+      "role": "Transformer 和 FFN 常用的激活函数，让特征平滑地通过或衰减。",
+      "cues": ["输出形状与输入一致", "常见实现会用 erf 或 tanh 近似"]
+    },
+    {
+      "opTypes": ["Sigmoid", "sigmoid"],
+      "label": "Sigmoid · S 型函数",
+      "summary": "σ(x) = 1 / (1 + e^(−x))，把每个元素压到 (0, 1) 区间。",
+      "role": "常用于二分类、门控和概率掩码；和 Softmax 不同，它对每个元素独立计算。",
+      "cues": ["与 Softmax 区分：Sigmoid 不要求整组输出和为 1"]
+    },
+    {
+      "opTypes": ["Tanh", "tanh"],
+      "label": "Tanh · 双曲正切",
+      "summary": "把每个元素压缩到 (−1, 1) 区间，形状类似 Sigmoid 但以 0 为中心。",
+      "role": "序列网络和门控机制里用于生成有界的中间状态或掩码。"
+    },
+    {
+      "opTypes": ["Embedding", "embedding"],
+      "label": "Embedding · 嵌入查表",
+      "summary": "按整数索引查表，把 token id 映射成稠密向量；表是可学习的参数。",
+      "role": "模型入口把文字 token 变成可参与注意力和线性层计算的表示。",
+      "cues": ["输入通常是 int64 token id，输出是 float", "参数量 = 词表大小 × embedding_dim"],
+      "related": ["Gather"]
+    },
+    {
+      "opTypes": ["Conv2d", "conv2d"],
+      "label": "Conv2d · 二维卷积",
+      "summary": "用可学习卷积核在图像局部窗口上滑动并求和，提取局部空间特征。",
+      "role": "视觉编码器的主力；当 kernel_size 与 stride 等于 patch 大小时，它相当于把图像切成 patch token。",
+      "cues": ["看 kernel_size / stride；stride 很大时通常在做 patch 级下采样"]
+    },
+    {
+      "opTypes": ["Dropout", "dropout"],
+      "label": "Dropout · 随机丢弃",
+      "summary": "训练时按概率随机把一部分元素置 0 并缩放其余值；推理 / 评估时通常是恒等映射。",
+      "role": "一种正则化手段，降低过拟合；多模态融合里会对注意力加权后的值使用。",
+      "cues": ["当前 Trace 是 inference，Dropout 一般不会改变数值"]
+    },
+    {
+      "opTypes": ["Transpose", "transpose"],
+      "label": "Transpose · 维度交换",
+      "summary": "交换张量的两个维度，例如 transpose(-2, -1)；不改变元素，只改变排列。",
+      "role": "注意力中用把 K 的序列维和特征维换到可相乘的位置，或在多头中调整 sequence 与 head 轴。",
+      "cues": ["看输出 shape：只是维度顺序变了", "和 MatMul 的输入顺序结合看，能确认是否在做 QKᵀ"]
+    },
+    {
+      "opTypes": ["Add", "add"],
+      "label": "Add · 逐元素加法",
+      "summary": "逐元素相加，支持 NumPy 式广播；不改变元素数量时操作最直观。",
+      "role": "用于 bias 相加、残差连接 x + f(x) 或 MoE 多专家输出合并，让信息可以绕过子层直接回传。",
+      "cues": [
+        "残差连接中通常有一条边从模块输入直接连到相加节点",
+        "两侧形状不同时先检查是否发生广播"
+      ]
+    },
+    {
+      "opTypes": ["Mul", "mul"],
+      "label": "Mul · 逐元素乘法",
+      "summary": "把两个张量对应位置的元素相乘，可能触发广播。",
+      "role": "用于注意力缩放 / mask、门控加权，MoE 里把专家输出乘以路由权重。",
+      "cues": ["和 MatMul 区分：Mul 是逐位置相乘，不做跨特征求和"]
+    },
+    {
+      "opTypes": ["Div", "truediv"],
+      "label": "Div · 逐元素除法",
+      "summary": "把两个张量对应位置的元素相除。",
+      "role": "注意力里把打分除以 √d_k，避免 softmax 进入饱和区；MoE 路由器里会用它将 top-k 权重重新归一化。",
+      "cues": ["注意分母是否为可学习的归一化系数"]
+    },
+    {
+      "opTypes": ["Sub"],
+      "label": "Sub · 逐元素减法",
+      "summary": "逐元素相减，可用于中心化、差分或残差构造。",
+      "role": "在归一化、mask 或残差相关计算中计算两个张量的差；需要结合它的上下游节点看具体语义。"
+    },
+    {
+      "opTypes": ["Concat", "cat"],
+      "label": "Concat · 张量拼接",
+      "summary": "沿指定维度把多个张量首尾拼接；除拼接维外，其他维度的形状必须一致。",
+      "role": "多模态里把文本与图像两个摘要沿特征维拼接，作为分类头输入；也可以拼接多头输出。",
+      "cues": ["先看 axis / dim 属性", "拼接后的该维长度等于输入长度之和"]
+    },
+    {
+      "opTypes": ["flatten"],
+      "label": "Flatten · 展平",
+      "summary": "把连续维度合并成一维或矩阵形式，不改变元素顺序。",
+      "role": "VisionEncoder 把 patch 特征从 [B, C, H′, W′] 展平成 token 序列，随后 transpose 成 [B, tokens, C]。",
+      "cues": ["看 start_dim / end_dim 或 shape，确认合并了哪些维度"]
+    },
+    {
+      "opTypes": ["Gather", "gather"],
+      "label": "Gather · 索引选取",
+      "summary": "沿某一维按索引取出张量中的元素或一片区域。",
+      "role": "常见于 token 嵌入查表、取某类 token、实现切片或重组张量。",
+      "cues": ["看 axis 与 indices：索引对象是谁很重要"]
+    },
+    {
+      "opTypes": ["getitem"],
+      "label": "getitem · 索引 / 切片",
+      "summary": "Python 或 PyTorch 的下标 / 切片操作：取出某个轴的一段、一个元素或拆分张量。",
+      "role": "PyTorch FX 中常对应 q / k / v 的拆分、多头拆分或缓存的切片；它只改变张量选取，不改变数值。",
+      "cues": [
+        "看索引是否把最后一维拆成多个头",
+        "getitem 后接 transpose 常见于多头注意力的形状重排"
+      ]
+    },
+    {
+      "opTypes": ["mean"],
+      "label": "Mean · 均值池化",
+      "summary": "沿指定维度求平均值，并去掉或被该维度变为 1。",
+      "role": "把 token 序列池化成句子 / 图像摘要；多模态模型用 mean(dim=1) 得到文本与图像向量。",
+      "cues": ["看 dim：dim=1 经常表示平均掉 sequence 维"]
+    },
+    {
+      "opTypes": ["sum"],
+      "label": "Sum · 求和归约",
+      "summary": "沿指定维度求和；维度会被压扁或保留为 1。",
+      "role": "MoE 在 expert 分支上聚合权重，或对注意力掩码与张量的某些轴做归约。"
+    },
+    {
+      "opTypes": ["topk"],
+      "label": "TopK · 取前 k 大",
+      "summary": "返回张量中最大的 k 个值及其索引。",
+      "role": "MoE router 用它选 top-k 个专家，只计算被选中的专家分支。",
+      "cues": ["输出两项：values 与 indices", "这里 top_k=2，表示每个 token 走两个专家"]
+    },
+    {
+      "opTypes": ["where"],
+      "label": "Where · 条件选择",
+      "summary": "按布尔条件逐元素选择：condition 为真取 x，否则取 y。",
+      "role": "MoE 中把不属于当前 expert 的路由权重置 0，只保留被选中 expert 的 gate。",
+      "cues": ["看 condition 与两个分支的形状是否可广播"]
+    },
+    {
+      "opTypes": ["eq"],
+      "label": "Eq · 相等比较",
+      "summary": "逐元素比较是否相等，输出布尔张量。",
+      "role": "MoE 中比较 top-k 索引与专家编号，生成该专家负责哪些 token 的掩码。"
+    },
+    {
+      "opTypes": ["zeros_like"],
+      "label": "zeros_like · 形状模板",
+      "summary": "生成与输入 shape、dtype 相同且值全为 0 的张量。",
+      "role": "MoE 用于初始化累加器或掩码，也可为未选中的专家分支提供零值。"
+    },
+    {
+      "opTypes": ["Reshape", "reshape"],
+      "label": "Reshape · 形状重塑",
+      "summary": "在不改变元素顺序的情况下重新解释张量形状。",
+      "role": "把张量拆成注意力头、把 batch 与 head 合并，或在算子之间对齐形状。",
+      "cues": ["看 shape 属性或第二个输入，确认总元素数保持一致"]
+    },
+    {
+      "opTypes": ["Cast", "to"],
+      "label": "Cast · 类型转换",
+      "summary": "改变张量的 dtype（例如 float16 → float32 或 int64 → int64 / float）。",
+      "role": "对齐混合精度或不同算子对 dtype 的要求。",
+      "cues": ["看 to 属性 / 目标 dtype，避免把类型转换误看成数值变化"]
+    },
+    {
+      "opTypes": ["Attention"],
+      "label": "Attention · 注意力机制",
+      "summary": "用 query 与所有 key 的匹配打分做 softmax，再对 value 加权求和：softmax(QKᵀ/√d_k)V。",
+      "role": "让序列中每个位置直接读取其他相关位置的信息；多个头让模型在不同子空间学习不同关系。",
+      "cues": [
+        "看输入 shape 通常是 [B, heads, seq, d_head]",
+        "mask 会把不允许关注的分数设成 −∞，softmax 后近似为 0"
+      ],
+      "related": ["Softmax", "MatMul"]
+    },
+    {
+      "opTypes": ["MultiheadAttention"],
+      "label": "MultiheadAttention · 多头注意力",
+      "summary": "PyTorch 的多头注意力封装，包含 Q/K/V 投影、头拆分、缩放点积注意力与输出投影。",
+      "role": "一次完成多头注意力计算；展开后可以看到内部的 Linear、matmul、softmax 与 transposed 张量操作。",
+      "cues": [
+        "展开后核对 in_proj / out_proj 与 Q/K/V",
+        "内部的 out_proj 常显示为 NonDynamicallyQuantizableLinear"
+      ],
+      "related": ["Attention", "Linear"]
+    },
+    {
+      "opTypes": ["MiniAttention"],
+      "label": "MiniAttention · 自定义自注意力",
+      "summary": "示例模型自己实现的自注意力：q/k/v 线性投影后做缩放点积，softmax 权重再乘 v，最后做输出投影。",
+      "role": "展示注意力机制的最小完整结构：Linear → MatMul → Softmax → MatMul → Linear。",
+      "cues": ["对照 q_proj / k_proj / v_proj / out_proj 四个 Linear", "scores 除以的是 √dim"]
+    },
+    {
+      "opTypes": ["SelfAttentionBlock"],
+      "label": "SelfAttentionBlock · 注意力块",
+      "summary": "示例块：LayerNorm → 多头注意力 → 残差，再接 LayerNorm、FFN 和残差。",
+      "role": "把 Attention 和 FFN 组合成 Transformer 的基本重复单元。",
+      "cues": [
+        "per-layer attention 权重就在内部的 MultiheadAttention 节点",
+        "把块和上面的 Attention 一起看，能分清封装与子算子"
+      ]
+    },
+    {
+      "opTypes": ["TransformerBlock", "EncoderBlock"],
+      "label": "Transformer Block · Transformer 块",
+      "summary": "重复堆叠的 Transformer 单元：Attention 做 token 间信息交换，FFN 做逐 token 的特征变换，并配残差与归一化。",
+      "role": "大模型的主体通常由多层这样的块堆叠；展开一个块就能看到它的内部连接。",
+      "cues": [
+        "先切成折叠视图看块，再展开看 Attention 和 FFN",
+        "同样名称的块重复出现，通常只是不同层"
+      ]
+    },
+    {
+      "opTypes": ["FFN", "FeedForward"],
+      "label": "FFN · 前馈网络",
+      "summary": "逐 token 的两层（或多层）线性变换，中间夹一个非线性激活：Linear → Activation → Linear。",
+      "role": "在 Attention 混合 token 后加工特征；隐藏维通常比 d_model 更宽。",
+      "cues": ["对照 fc1 的输出维（hidden_dim）与 fc2 的输入维", "ReLU 与 GELU 是不同的激活选择"]
+    },
+    {
+      "opTypes": ["SparseMoEBlock"],
+      "label": "SparseMoEBlock · 稀疏混合专家",
+      "summary": "由 TopKRouter 和多个 Expert 组成：每个 token 只经路由选中的 top-k 个专家计算，再按 gate 加权合并。",
+      "role": "在增加专家总数时仍只计算少量分支，属于条件计算 / 稀疏扩展；这里的 top_k 是 2。",
+      "cues": [
+        "展开 Router 看 topk 与 softmax，展开 Expert 看 FFN",
+        "zeros_like、eq、where 共同组成路由掩码与累加"
+      ]
+    },
+    {
+      "opTypes": ["TopKRouter"],
+      "label": "TopKRouter · 路由器",
+      "summary": "把隐藏状态投影成每个专家的 logits，经 softmax 得到概率后取 top-k，并重新归一化选中的权重。",
+      "role": "MoE 的“分诊台”：决定每个 token 交给哪几个 expert。",
+      "cues": [
+        "gate 投影的 out_features 等于专家数",
+        "top_values / top_values.sum 是 top-k 权重再归一化"
+      ]
+    },
+    {
+      "opTypes": ["Expert"],
+      "label": "Expert · 专家分支",
+      "summary": "一个带激活函数的独立前馈网络（Linear → GELU → Linear）。",
+      "role": "只在路由器选中时被计算；多个专家可以学习处理不同的 token 模式。",
+      "cues": [
+        "4 个 Expert 通常是同构的平行分支",
+        "结合 router 的 top_indices 看某一 token 被路由到哪几个专家"
+      ]
+    },
+    {
+      "opTypes": ["CrossModalAttentionFusion"],
+      "label": "跨模态注意力融合",
+      "summary": "文本 token 作为 query、图像 patch token 作为 key / value；经过归一化、q/k/v 投影、softmax 与输出投影返回融合表示。",
+      "role": "让文字上下文直接查询图像内容，是双模态模型把两条编码分支接起来的地方。",
+      "cues": [
+        "看 text_norm + q_proj 和 image_norm + k/v_proj 的两条输入",
+        "注意这里不是 self-attention：Q 来自文本、K/V 来自图像"
+      ]
+    },
+    {
+      "opTypes": ["VisionEncoder"],
+      "label": "VisionEncoder · 视觉编码器",
+      "summary": "用 patch 级 Conv2d 把图像切成 token 特征，flatten / transpose 后用 LayerNorm 与 Linear 投影。",
+      "role": "把像素变成可被跨模态注意力读取的图像 token 序列。",
+      "cues": ["看 patch_embed 的 kernel_size / stride", "输出 sequence 长度等于 patch 数"]
+    },
+    {
+      "opTypes": ["TextEncoder"],
+      "label": "TextEncoder · 文本编码器",
+      "summary": "Embedding 查表并经 LayerNorm、Linear 投影，把 token id 变成文本 token 特征。",
+      "role": "为跨模态融合提供文本 query 表示。"
+    },
+    {
+      "opTypes": ["Sequential"],
+      "label": "Sequential · 顺序容器",
+      "summary": "PyTorch 的容器模块：按顺序执行注册的子模块，本身不包含额外数值计算。",
+      "role": "把若干层组合成一个命名模块；这里在 SelfAttentionBlock 里组合了 FFN 的 Linear → GELU → Linear。",
+      "cues": ["展开看内部子模块的执行顺序即可"]
+    },
+    {
+      "opTypes": ["ModuleList"],
+      "label": "ModuleList · 模块列表",
+      "summary": "一个保存子模块列表的容器；它本身不执行计算，具体用哪一项由上层 forward 决定。",
+      "role": "MoE 中把 4 个 Expert 组织在一起，路由后按索引使用对应的 expert。",
+      "cues": ["展开后可以按索引查看每个专家"]
+    },
+    {
+      "opTypes": ["NonDynamicallyQuantizableLinear"],
+      "label": "NonDynamicallyQuantizableLinear · 线性层子类",
+      "summary": "PyTorch MultiheadAttention 的 out_proj 使用的 Linear 子类；在不启用动态量化时，计算与标准 Linear 相同。",
+      "role": "把多头注意力输出的各个头重新投影回模型隐藏维。",
+      "cues": ["不要被长类名吓到：本质仍是 y = xWᵀ + b"]
+    },
+    {
+      "opTypes": ["Input"],
+      "label": "Input · 模型输入",
+      "summary": "计算图的输入边界，也是模型消费张量的位置。",
+      "role": "用它的形状 / dtype 判断模型的批大小、序列长度、通道数与数据类型。",
+      "cues": ["输入形状通常是带 batch 维的 [B, ...]"]
+    },
+    {
+      "opTypes": ["Output"],
+      "label": "Output · 模型输出",
+      "summary": "计算图的输出边界，表示本次前向最终交出的张量。",
+      "role": "对照输入和输出形状，可以推断任务类型与类别数（例如最后一维是 vocab 或 num_classes）。"
+    }
+  ]
+}

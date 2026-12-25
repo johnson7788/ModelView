@@ -24,7 +24,7 @@ V1.0 RC 整改（对比性能、层级/参数漏判、未确定连接、联合�
 
 验收证据：后端 `pytest` 48 项通过（含可选 `transformers`/`torchvision` 真实架构 3 项，缺依赖时 skip；
 内置示例目录 / 导入 / 解析 9 项），
-前端 `pnpm test` 40 项通过，`pnpm lint` / `typecheck` / `build` 通过；
+前端 `pnpm test` 44 项通过（含 4 项节点解释词典测试），`pnpm lint` / `typecheck` / `build` 通过；
 `tests/e2e/smoke.cjs`、`pytorch.cjs`、`three.cjs`、`architectures.cjs`、`trace.cjs`、`analysis.cjs`、`compare.cjs`
 以及 `examples.cjs` 八套浏览器端到端通过（含同模型双版本对比、2D/3D 同一差异集、SVG/PNG/JSON
 导出、刷新后恢复工作区、内置示例一键载入解析）。界面截图见 `README.md` 与 `docs/`。
@@ -41,6 +41,7 @@ V1.0 RC 整改（对比性能、层级/参数漏判、未确定连接、联合�
 - 2026-12-24 · 按独立复核意见完成 V1.0 RC 整改：对比候选分组/缓存/上限（5000 节点测试 ~0.5s，候选 ≤160k）、补父/子层级与 trainable/参数明细差异、uncertain 传播到连接并重映射 union 图删除边、Worker + 路由懒加载（入口 JS 1.29MB→258KB）；真实 BERT/T5 验收明确记录 FX fallback 边界。**开发任务 70/70；正式验收仍待用户自有模型**。
 - 2026-12-25 · 模型库新增 6 个内置示例（Transformer Demo、TinyTextModel v1/v2、TinyAttention、TinyMoE、TinyMultimodal）：`GET /api/examples` 目录、`POST /api/examples/{slug}/import` 幂等复制，模型库卡片一键载入→解析→打开工作区；新增 examples e2e，后端 48 / 前端 40 项测试通过。
 - 2026-12-25 · 修正 2D 画布显示为 `Maximize2` 的「适应画布」按钮被误认为全屏的问题：新增真实 2D 全屏切换（退出按钮 / Esc、进入退出自动 fitView、浏览器拒绝时 CSS 全屏回退）与独立「适应画布」按钮；smoke e2e 补全回归。
+- 2026-12-25 · 节点详情新增可配置的「节点解释」：`frontend/src/config/moduleExplanations.json` 内置 46 条常用算子 / 模块词条（定义、作用、看图提示、相关算子），按 `op_type` 归一化匹配并支持通用后缀兜底；覆盖六个示例全部 49 个不同 op_type，新增 4 项单测与 smoke 断言。
 
 ## V0.1 验收路径
 

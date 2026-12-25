@@ -270,6 +270,12 @@ V0.3 另行加入 Three.js（`three@0.162`）用于交互式 3D 场景。
 - **模块详情**（`NodeInspector`）：概览、参数、源码、可视化四个页签；「概览」的字段来自所选
   IR 节点真实的输入输出 shape、参数总数及属性；源码页签说明 ONNX 没有源码位置；
   「注意力权重（示例）」是固定的示例热力图，界面有「示例」标注，不是真实 Attention 输出。
+- **节点解释**：概览页按 `node.op_type` 查
+  [frontend/src/config/moduleExplanations.json](../frontend/src/config/moduleExplanations.json)
+  的 `summary` / `role` / `cues` / `related` 词条。匹配在
+  [moduleExplanations.ts](../frontend/src/lib/moduleExplanations.ts) 中做大小写、命名空间和
+  下划线归一化，长后缀可兜底到通用词条（如 `LlamaAttention` → `Attention`）；未命中则明确
+  显示「暂未收录」，不伪造模型专属语义。词典是静态配置，新增 op_type 不需要改组件代码。
 - **执行流程**（`FlowAnimationPanel` + `useFlowPlayback`）：`buildFlowSteps` 按顶层顺序
   生成结构步骤，把连续的同类 Transformer Block 合并为 `Transformer blocks ×N`；
   播放/暂停、上一/下一步、速度与滑杆共享同一状态，顶部 3D 舞台下方的进度条和底部流程面板同步。

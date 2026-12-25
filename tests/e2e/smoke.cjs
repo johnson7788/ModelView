@@ -183,6 +183,18 @@ async function main() {
       'default structural step is not block index',
     );
     assert((await page.locator('.detail-identity__copy h3').innerText()).includes('Attention'), 'default module detail missing');
+    const attentionExplanation = page.locator('.detail-explanation');
+    assert(
+      (await attentionExplanation.getAttribute('data-explanation-match')) === 'true',
+      'Attention explanation not matched',
+    );
+    const attentionExplanationText = await attentionExplanation.innerText();
+    assert(
+      attentionExplanationText.includes('Attention · 注意力机制') &&
+        attentionExplanationText.includes('softmax(QK') &&
+        attentionExplanationText.includes('看图提示'),
+      'Attention explanation content missing',
+    );
     console.log('✓ neon workbench default: Three.js 3D scene with 17 nodes and structural playback');
 
     // The top-bar global search should also find module nodes while in a model workspace.
@@ -297,6 +309,17 @@ async function main() {
     );
     await page.waitForTimeout(500);
     assert((await page.locator('.mv-node.is-selected').count()) === 1, 'expected one highlighted node');
+    await page.waitForFunction(
+      () =>
+        document.querySelector('.detail-explanation')?.getAttribute('data-explanation-match') === 'true' &&
+        document.querySelector('.detail-explanation')?.textContent?.includes('Softmax · 归一化指数'),
+      null,
+      { timeout: 4000 },
+    );
+    const softmaxExplanation = await page.locator('.detail-explanation').innerText();
+    assert(softmaxExplanation.includes('概率分布'), 'Softmax explanation definition missing');
+    assert(softmaxExplanation.includes('注意力权重'), 'Softmax explanation role missing');
+    assert(softmaxExplanation.includes('相关算子：MatMul · Attention'), 'Softmax related ops missing');
     const inspector = await page.locator('.detail-panel').innerText();
     assert(inspector.includes('注意力权重（示例）'), 'inspector heatmap section missing');
     assert(inspector.includes('[batch, 8, 8]'), 'inspector shape missing');

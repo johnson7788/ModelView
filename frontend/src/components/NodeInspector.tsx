@@ -5,6 +5,7 @@ import { getModelSource, toErrorMessage } from '../lib/api';
 import { categoryMeta } from '../lib/category';
 import { formatCompactNumber, formatInteger, formatShape, formatTensor } from '../lib/format';
 import { indexNodes } from '../lib/graph';
+import { findModuleExplanation } from '../lib/moduleExplanations';
 import type { ModelIR, ModelNode, ParameterInfo, SourceFile, TensorSpec } from '../types/model';
 
 interface NodeInspectorProps {
@@ -197,6 +198,7 @@ export function NodeInspector({ ir, node, onSelect, onClose }: NodeInspectorProp
     .filter((child): child is ModelNode => Boolean(child));
   const attributes = Object.entries(node.attributes);
   const parameterTotal = node.parameters?.total ?? 0;
+  const explanation = findModuleExplanation(node.op_type);
   const evidence = typeof node.metadata.evidence === 'string' ? node.metadata.evidence : null;
   const nodeSource =
     node.source && typeof node.source === 'object'
@@ -304,6 +306,47 @@ export function NodeInspector({ ir, node, onSelect, onClose }: NodeInspectorProp
                 </dd>
               </div>
             </dl>
+
+            <section
+              className={`detail-explanation${explanation ? '' : ' is-empty'}`}
+              aria-label="节点解释"
+              data-explanation-match={explanation ? 'true' : 'false'}
+            >
+              <div className="detail-section-title">
+                <h4>节点解释</h4>
+                <span>{explanation ? 'COMMON OP NOTE' : 'NOT COVERED'}</span>
+              </div>
+              {explanation ? (
+                <>
+                  <strong className="detail-explanation__label">{explanation.label}</strong>
+                  <p className="detail-explanation__summary">{explanation.summary}</p>
+                  <div className="detail-explanation__block">
+                    <b>作用</b>
+                    <p>{explanation.role}</p>
+                  </div>
+                  {explanation.cues && explanation.cues.length > 0 && (
+                    <div className="detail-explanation__block">
+                      <b>看图提示</b>
+                      <ul>
+                        {explanation.cues.map((cue) => (
+                          <li key={cue}>{cue}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {explanation.related && explanation.related.length > 0 && (
+                    <p className="detail-explanation__related">
+                      相关算子：{explanation.related.join(' · ')}
+                    </p>
+                  )}
+                </>
+              ) : (
+                <p className="detail-explanation__summary">
+                  解释词典暂未收录 <code>{node.op_type}</code>。可在
+                  <code>moduleExplanations.json</code> 里补充一条后刷新页面。
+                </p>
+              )}
+            </section>
 
             <div className="detail-divider" />
 

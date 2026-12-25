@@ -44,6 +44,11 @@
 - **模块拆解**：从 `MatMul → Softmax → MatMul` 结构推断 Attention，从 `Linear → Activation → Linear`
   推断 FFN，再归组为 Transformer Block；展开后看到的是实际存在的算子。
 - **节点检查器**：点击节点查看 op 类型、属性、输入输出 Shape / dtype / 形状来源、参数量与权重名。
+- **节点解释**：点击节点后，概览中的「节点解释」会按 `op_type` 匹配内置词典，显示它是什么、
+  有什么作用、看图提示和相关算子。词典是可由
+  [moduleExplanations.json](frontend/src/config/moduleExplanations.json) 配置的确定性文本，
+  当前 46 条、覆盖六个示例的全部算子 / 模块；新增方法见
+  [docs/module-explanations.md](docs/module-explanations.md)。
 - **搜索定位**：搜索节点名称或算子类型，自动展开祖先模块并居中高亮。
 - **模块详情**：概览 / 参数 / 源码 / 可视化页签；注意力权重热力图与计算量明确标注
   「示例」或「—」，不伪造未采集的数据；计算分析页的 Attention 热力图则是真实采集。
@@ -74,6 +79,8 @@
 - **可回退的管理操作**：删除前确认，删除模型目录与结构缓存；解析失败可重试。
 
 ![节点检查器：搜索 Softmax，自动展开所在模块并查看真实维度](docs/softmax-inspector.png)
+
+![节点解释：点击 Softmax 后查看定义、注意力中的作用和看图提示](docs/module-explanation.png)
 
 ![2D 结构图：触发搜索后聚焦 Attention 内部 Softmax](docs/model-workspace-2d.png)
 
