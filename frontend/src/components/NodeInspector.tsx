@@ -1,7 +1,8 @@
 import { ArrowRight, Box, ChevronRight, Info, X } from 'lucide-react';
-import { useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 
-import { getModelSource, toErrorMessage } from '../lib/api';
+import type { TraceRun, TraceAttention } from '../types/trace';
+import { getModelTrace, listModelTraces, getModelSource, toErrorMessage } from '../lib/api';
 import { categoryMeta } from '../lib/category';
 import { formatCompactNumber, formatInteger, formatShape, formatTensor } from '../lib/format';
 import { indexNodes } from '../lib/graph';
@@ -22,15 +23,6 @@ const TABS: Array<{ id: DetailTab; label: string }> = [
   { id: 'params', label: '参数' },
   { id: 'source', label: '源码' },
   { id: 'viz', label: '可视化' },
-];
-
-const HEATMAP: number[][] = [
-  [0.08, 0.15, 0.36, 0.13, 0.19, 0.24],
-  [0.06, 0.16, 0.11, 0.17, 0.72, 0.17],
-  [0.19, 0.12, 0.21, 0.63, 0.15, 0.29],
-  [0.09, 0.17, 0.1, 0.21, 0.25, 0.15],
-  [0.11, 0.29, 0.14, 0.12, 0.18, 0.1],
-  [0.2, 0.15, 0.74, 0.18, 0.26, 0.12],
 ];
 
 function displayAttribute(value: unknown): string {
@@ -80,30 +72,253 @@ function ModuleGlyph() {
   );
 }
 
-function HeatmapPreview() {
+function AttentionView({ capture }: { capture: TraceAttention }) {
+  const [index, setIndex] = useState(0);
+  const head = capture.heads[index] ?? capture.heads[0];
+  if (!head?.values[0]?.length)
+    return <p className="detail-empty-line">此次调用没有可显示的注意力权重。</p>;
   return (
-    <div className="detail-heatmap-row">
-      <div className="detail-heatmap" role="img" aria-label="注意力权重示例热力图，非真实权重">
-        {HEATMAP.map((row, rowIndex) =>
-          row.map((value, columnIndex) => (
-            <span
-              key={`${rowIndex}-${columnIndex}`}
-              style={
-                {
-                  backgroundColor: `rgba(52, 154, 255, ${(0.13 + value * 0.8).toFixed(3)})`,
-                } as CSSProperties
-              }
-            />
-          )),
-        )}
+    <section className="detail-subsection">
+      <div className="detail-section-title">
+        <h4>注意力权重</h4>
+        <span>实测 · 样本 {capture.sample_index + 1}</span>
       </div>
-      <div className="detail-heatmap-scale" aria-hidden="true">
-        <span>1.0</span>
-        <i />
-        <span>0.5</span>
-        <span>0.0</span>
+      <label>
+        注意力头{' '}
+        <select
+          style={selectorStyle}
+          value={index}
+          onChange={(e) => setIndex(Number(e.target.value))}
+        >
+          {capture.heads.map((h, i) => (
+            <option key={h.head_index} value={i}>
+              Head {h.head_index + 1}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="detail-empty-line">
+        行 Q × 列 K · {capture.query_length} × {capture.key_length} · 颜色越亮权重越高
+      </p>
+      <div style={{ overflow: 'auto', maxHeight: 260 }} tabIndex={0} aria-label="注意力矩阵">
+        <table
+          style={{
+            width: '100%',
+            fontSize: 11,
+            textAlign: 'center',
+            fontVariantNumeric: 'tabular-nums',
+          }}
+        >
+          <thead>
+            <tr>
+              <th>Q/K</th>
+              {head.values[0].map((_, i) => (
+                <th key={i}>{i}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {head.values.map((row, q) => (
+              <tr key={q}>
+                <th>{q}</th>
+                {row.map((v, k) => (
+                  <td
+                    key={k}
+                    title={`Q[${q}] → K[${k}] · ${v}`}
+                    style={{
+                      minWidth: 34,
+                      height: 28,
+                      borderRadius: 3,
+                      color: 'white',
+                      backgroundColor: `rgba(20,112,218,${0.1 + 0.9 * Math.sqrt(Math.max(0, v))})`,
+                    }}
+                  >
+                    {v.toFixed(2)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
-    </div>
+    </section>
+  );
+}
+const selectorStyle: CSSProperties = {
+  background: '#102843',
+  color: '#e4f4ff',
+  border: '1px solid #365779',
+  borderRadius: 6,
+  padding: 6,
+  maxWidth: '100%',
+  marginBlock: 6,
+};
+
+function Observation({ run, node }: { run: TraceRun; node: ModelNode }) {
+  const [call, setCall] = useState(0);
+  const events = run.events.filter((e) => e.node_id === node.id);
+  const event = events[call];
+  const capture = run.attention.find(
+    (a) => a.node_id === node.id && (!event || a.event_id === event.event_id),
+  );
+  const outputs =
+    node.io_role === 'input'
+      ? run.inputs
+      : node.io_role === 'output'
+        ? run.outputs
+        : (event?.outputs ?? []);
+  return (
+    <>
+      {events.length > 1 && (
+        <label>
+          模块调用{' '}
+          <select
+            style={selectorStyle}
+            value={call}
+            onChange={(e) => setCall(Number(e.target.value))}
+          >
+            {events.map((e, i) => (
+              <option key={e.event_id} value={i}>
+                第 {i + 1} 次
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {capture ? (
+        <AttentionView key={capture.event_id} capture={capture} />
+      ) : (
+        node.category === 'attention' && (
+          <p className="detail-empty-line">本次记录未采集该节点的注意力权重。</p>
+        )
+      )}
+      {!outputs.length && !capture && node.category !== 'attention' && (
+        <p className="detail-empty-line">本次记录未采集该节点的输出。</p>
+      )}
+      {outputs.map((t) => {
+        const stats = t.stats;
+        const values = stats?.sample ?? [];
+        const peak = values.reduce((m, x) => Math.max(m, Math.abs(x)), 0) || 1;
+        return (
+          <section key={t.tensor_ref} className="detail-subsection">
+            <h4>
+              {node.io_role === 'input' ? '实测输入' : '实测输出'} · {formatShape(t.shape)} ·{' '}
+              {t.dtype}
+            </h4>
+            {stats && (
+              <p className="detail-empty-line">
+                均值 {stats.mean?.toPrecision(4) ?? '—'} · 标准差 {stats.std?.toPrecision(4) ?? '—'}
+              </p>
+            )}
+            {values.length > 0 && (
+              <>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 2,
+                    height: 64,
+                    background: 'linear-gradient(transparent 49%,#507393 50%,transparent 51%)',
+                  }}
+                >
+                  {values.map((v, i) => (
+                    <span
+                      key={i}
+                      title={`[${i}] ${v}`}
+                      style={{
+                        flex: 1,
+                        background: v < 0 ? '#ffb274' : '#56caff',
+                        height: (Math.abs(v) / peak) * 60,
+                        transform: `translateY(${v < 0 ? 50 : -50}%)`,
+                      }}
+                    />
+                  ))}
+                </div>
+                <p className="detail-empty-line">张量采样 · {values.length} 个值 · 蓝正 / 橙负</p>
+              </>
+            )}
+          </section>
+        );
+      })}
+    </>
+  );
+}
+
+function RuntimeDetails({ modelId, node }: { modelId: string; node: ModelNode }) {
+  const [records, setRecords] = useState<TraceRun['id'][] | null>(null);
+  const [selected, setSelected] = useState('');
+  const [run, setRun] = useState<TraceRun | null>(null);
+  const [error, setError] = useState('');
+  const [refresh, setRefresh] = useState(0);
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      try {
+        const listing = await listModelTraces(modelId);
+        if (!active) return;
+        const ids = listing.items
+          .filter((t) => t.status === 'completed' && t.model_id === modelId)
+          .map((t) => t.id);
+        setRecords(ids);
+        const id = ids.includes(selected) ? selected : ids[0];
+        if (!id) return;
+        const result = await getModelTrace(modelId, id);
+        if (result.model_id !== modelId || result.id !== id || result.status !== 'completed')
+          throw new Error('推理记录与当前模型不匹配');
+        if (active) setRun(result);
+      } catch (e) {
+        if (active) setError(toErrorMessage(e));
+      }
+    }
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [modelId, selected, refresh]);
+  return (
+    <section className="detail-subsection">
+      <div className="detail-section-title">
+        <h4>前向记录</h4>
+        <button
+          type="button"
+          style={selectorStyle}
+          onClick={() => {
+            setError('');
+            setRecords(null);
+            setRun(null);
+            setRefresh((x) => x + 1);
+          }}
+        >
+          刷新记录
+        </button>
+      </div>
+      {error ? (
+        <p role="alert">{error}</p>
+      ) : records?.length === 0 ? (
+        <p className="detail-empty-line">请在「动态演示」运行前向 Trace，再刷新记录。</p>
+      ) : !run ? (
+        <p role="status">正在读取记录…</p>
+      ) : (
+        <>
+          <select
+            aria-label="模块详情推理记录"
+            style={selectorStyle}
+            value={run.id}
+            onChange={(e) => {
+              setRun(null);
+              setSelected(e.target.value);
+            }}
+          >
+            {records?.map((id) => (
+              <option key={id} value={id}>
+                {id}
+              </option>
+            ))}
+          </select>
+          <Observation key={JSON.stringify([node.id, run.id])} node={node} run={run} />
+        </>
+      )}
+    </section>
   );
 }
 
@@ -365,10 +580,61 @@ export function NodeInspector({ ir, node, onSelect, onClose }: NodeInspectorProp
 
             <section>
               <div className="detail-section-title">
-                <h4>注意力权重（示例）</h4>
-                <span title="结构演示数据，不是模型实际计算结果">示例</span>
+                <h4>
+                  {children.length
+                    ? '内部结构'
+                    : node.io_role === 'input'
+                      ? '输入张量'
+                      : node.io_role === 'output'
+                        ? '输出张量'
+                        : activationInputs.length > 1
+                          ? '多路输入与输出'
+                          : '张量维度变化'}
+                </h4>
+                <span>{children.length ? `${children.length} 个子节点` : node.op_type}</span>
               </div>
-              <HeatmapPreview />
+              {children.length > 0 ? (
+                <div className="detail-children" style={{ maxHeight: 240, overflowY: 'auto' }}>
+                  {children.map((child) => (
+                    <button key={child.id} type="button" onClick={() => onSelect(child.id)}>
+                      <span title={child.name}>{child.name}</span>
+                      <small>{child.op_type}</small>
+                      <ChevronRight size={13} />
+                    </button>
+                  ))}
+                </div>
+              ) : node.kind === 'io' ? (
+                <TensorRows
+                  tensors={node.io_role === 'input' ? node.outputs : node.inputs}
+                  emptyLabel="未声明边界张量"
+                />
+              ) : (
+                <>
+                  <TensorRows tensors={activationInputs} emptyLabel="未声明输入张量" />
+                  <p className="detail-empty-line" style={{ textAlign: 'center' }}>
+                    ↓ {node.op_type} ↓
+                  </p>
+                  <TensorRows tensors={node.outputs} emptyLabel="未声明输出张量" />
+                </>
+              )}
+              {parameterNames.length > 0 && (
+                <section className="detail-subsection">
+                  <h4>权重形状 · {parameterNames.length} 个张量</h4>
+                  <WeightRows names={parameterNames.slice(0, 4)} parameters={parameters} />
+                  {parameterNames.length > 4 && (
+                    <p className="detail-empty-line">其余权重见「参数」页。</p>
+                  )}
+                </section>
+              )}
+              {ir.framework === 'pytorch' ? (
+                <RuntimeDetails key={ir.model_id} modelId={ir.model_id} node={node} />
+              ) : (
+                node.category === 'attention' && (
+                  <p className="detail-empty-line">
+                    当前 ONNX 视图仅展示静态结构，未采集注意力权重。
+                  </p>
+                )
+              )}
             </section>
 
             <button type="button" className="detail-more" onClick={() => setTab('params')}>

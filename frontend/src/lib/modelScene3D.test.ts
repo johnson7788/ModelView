@@ -184,4 +184,20 @@ describe('3D structure layout', () => {
     expect(tensor?.edges).toEqual([]);
     expect(layoutTensorFocusScene(ir, null)).toBeNull();
   });
+
+  it('collapses a flat ONNX op graph into topology bands instead of 100+ stage blocks', () => {
+    const ir = makeLargeIR(3, 4);
+    const layout = layoutArchitectureScene(ir);
+    expect(layout.nodes[0].stageLabel).toBe('输入 ×1');
+    expect(layout.nodes.at(-1)?.stageLabel).toBe('输出 ×1');
+    expect(layout.nodes.length).toBeGreaterThan(3);
+    expect(layout.nodes.length).toBeLessThan(10);
+    expect(layout.nodes.slice(1, -1).every((block) => block.stageKind === 'block')).toBe(true);
+    expect(layout.nodes.slice(1, -1).every((block) => block.stageStackCount !== undefined)).toBe(
+      true,
+    );
+    const grouped = layout.nodes.flatMap((block) => block.stageRootIds ?? []);
+    expect(new Set(grouped).size).toBe(ir.nodes.length);
+    expect(grouped.length).toBe(ir.nodes.length);
+  });
 });

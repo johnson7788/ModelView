@@ -103,12 +103,12 @@ interface ThreeRuntime {
 }
 
 const MAX_THREE_NODES = 500;
-const FIT_DIRECTION = new THREE.Vector3(0.72, 0.58, 1.28).normalize();
 
 function disposeObjectTree(root: THREE.Object3D): void {
   root.traverse((object) => {
     const container = object as THREE.Object3D & { element?: HTMLElement };
     container.element?.remove?.();
+    if (object instanceof THREE.InstancedMesh) object.dispose();
     const geometry = (object as THREE.Mesh).geometry as THREE.BufferGeometry | undefined;
     geometry?.dispose();
     const material = (object as THREE.Mesh).material as
@@ -130,58 +130,143 @@ function fitCamera(runtime: ThreeRuntime, layout: ModelSceneLayout): void {
     return;
   }
   const { center, span } = layout.bounds;
-  const origin = new THREE.Vector3(center[0], center[1], center[2]);
-  const corners: THREE.Vector3[] = [];
-  for (const signX of [-1, 1]) {
-    for (const signY of [-1, 1]) {
-      for (const signZ of [-1, 1]) {
-        corners.push(
-          origin
-            .clone()
-            .add(
-              new THREE.Vector3(
-                (signX * span[0]) / 2,
-                (signY * span[1]) / 2,
-                (signZ * span[2]) / 2,
-              ),
-            ),
-        );
-      }
-    }
-  }
-  // Project the eight AABB corners, then iteratively recenter (NDC midpoint)
-  // and rescale (a shallow graph's bounding sphere is far too conservative).
-  const target = origin.clone();
-  const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-  let distance = Math.max(8, layout.bounds.radius * 2.4);
-  for (let pass = 0; pass < 3; pass += 1) {
-    camera.position.copy(target).addScaledVector(FIT_DIRECTION, distance);
-    camera.lookAt(target);
-    camera.updateMatrixWorld(true);
-    const projected = corners.map((corner) => corner.clone().project(camera));
-    const xs = projected.map((point) => point.x);
-    const ys = projected.map((point) => point.y);
-    const minX = Math.min(...xs);
-    const maxX = Math.max(...xs);
-    const minY = Math.min(...ys);
-    const maxY = Math.max(...ys);
-    const offsetX = (minX + maxX) / 2;
-    const offsetY = (minY + maxY) / 2;
-    const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
-    const upward = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
-    const halfHeightAtTarget = tanHalfFov * distance;
-    target.addScaledVector(right, offsetX * halfHeightAtTarget * camera.aspect);
-    target.addScaledVector(upward, offsetY * halfHeightAtTarget);
-    const fit = Math.max((maxX - minX) / 2, (maxY - minY) / 2) / 0.9;
-    if (Number.isFinite(fit) && fit > 0) distance = Math.max(5, distance * fit);
-  }
-  camera.position.copy(target).addScaledVector(FIT_DIRECTION, distance);
-  camera.lookAt(target);
-  camera.near = Math.max(0.05, distance / 200);
-  camera.far = Math.max(1200, distance * 8);
+  const detail = Boolean(layout.focus || layout.branchPointCount !== undefined);
+  const tensor = layout.visibleTensorCount === 1;
+  const direction = tensor
+    ? new THREE.Vector3(0.72, 0.48, 1)
+    : detail
+      ? new THREE.Vector3(0.04, 0.08, 1)
+      : new THREE.Vector3(0.07, 0.29, 1);
+  direction.normalize();
+  camera.fov = tensor ? 26 : 16;
+  const margin = detail ? 1.29 : tensor ? 1.65 : 1.13;
+  const distance =
+    (Math.max(
+      (span[0] + span[2] * direction.x) / camera.aspect,
+      span[1] + span[2] * direction.y,
+      2,
+    ) *
+      margin) /
+      (2 * Math.tan((camera.fov * Math.PI) / 360)) +
+    span[2] * 0.47;
+  controls.maxDistance = Math.max(170, distance * 3);
+  camera.far = controls.maxDistance * 2;
   camera.updateProjectionMatrix();
-  controls.target.copy(target);
+  controls.target.set(...center);
+  controls.target.y += span[1] * 0.09;
+  camera.position.copy(controls.target).addScaledVector(direction, distance);
   controls.update();
+}
+
+function lattice(
+  group: THREE.Group,
+  p: SceneNodePlacement,
+  color: string,
+  opacity: number,
+  tensor: boolean,
+  sample: number[],
+) {
+  const { width: w, height: h, depth: d } = p.size;
+  const port = p.stageKind === 'input' || p.stageKind === 'output';
+  const nx = tensor ? 9 : port ? 2 : p.stageKind === 'block' ? 10 : 4,
+    ny = tensor ? 10 : 8,
+    nz = tensor ? 7 : port ? 2 : 6;
+  const segments: number[] = [];
+  const line = (...v: number[]) => segments.push(...v);
+  for (let i = 0; i <= nx; i++)
+    for (let j = 0; j <= ny; j++) {
+      const x = w * (i / nx - 0.5),
+        y = h * (j / ny - 0.5);
+      line(x, y, -d / 2, x, y, d / 2);
+      if (i === 0)
+        for (let k = 0; k <= nz; k++) {
+          const z = d * (k / nz - 0.5);
+          line(-w / 2, y, z, w / 2, y, z);
+        }
+      if (j === 0)
+        for (let k = 0; k <= nz; k++) {
+          const z = d * (k / nz - 0.5);
+          line(x, -h / 2, z, x, h / 2, z);
+        }
+    }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(segments, 3));
+  group.add(
+    new THREE.LineSegments(
+      geometry,
+      new THREE.LineBasicMaterial({
+        color: new THREE.Color(color).lerp(new THREE.Color('#a8edff'), 0.25),
+        transparent: true,
+        opacity: opacity * 0.35,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    ),
+  );
+  if (port) {
+    const points = new THREE.BufferGeometry().setFromPoints(
+      Array.from({ length: 5 }, (_, i) => new THREE.Vector3(0, (2 - i) * h * 0.18, d * 0.53)),
+    );
+    const colors =
+      p.stageKind === 'output'
+        ? ['#76ebff', '#ffbd69', '#af83ff', '#4fffd9', '#ff8ada']
+        : Array(5).fill('#61ecff');
+    points.setAttribute(
+      'color',
+      new THREE.Float32BufferAttribute(
+        colors.flatMap((c) => new THREE.Color(c).toArray()),
+        3,
+      ),
+    );
+    group.add(
+      new THREE.Points(
+        points,
+        new THREE.ShaderMaterial({
+          vertexColors: true,
+          transparent: true,
+          depthWrite: false,
+          vertexShader: `varying vec3 tint;void main(){tint=color;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);gl_PointSize=27.;}`,
+          fragmentShader: `varying vec3 tint;void main(){float r=length(gl_PointCoord-.5);gl_FragColor=vec4(sqrt(tint)+.15*exp(-r*9.),1.-smoothstep(.19,.23,r)+.58*exp(-r*5.));}`,
+        }),
+      ),
+    );
+  } else {
+    const cells = new THREE.InstancedMesh(
+      new THREE.BoxGeometry((w / nx) * 0.94, (h / ny) * 0.94, (d / nz) * 0.94),
+      new THREE.MeshBasicMaterial({
+        transparent: true,
+        opacity: opacity * (tensor ? 0.65 : 0.32),
+        depthWrite: false,
+      }),
+      nx * ny * nz,
+    );
+    const peak = Math.max(0.000001, ...sample.map(Math.abs));
+    for (let i = 0; i < cells.count; i++) {
+      const x = i % nx,
+        y = Math.floor(i / nx) % ny,
+        z = Math.floor(i / nx / ny);
+      cells.setMatrixAt(
+        i,
+        new THREE.Matrix4().makeTranslation(
+          ((x + 0.5) / nx - 0.5) * w,
+          ((y + 0.5) / ny - 0.5) * h,
+          ((z + 0.5) / nz - 0.5) * d,
+        ),
+      );
+      const value = sample[i];
+      cells.setColorAt(
+        i,
+        value !== undefined
+          ? new THREE.Color(value < 0 ? '#ff9e54' : '#72ffdf').multiplyScalar(
+              0.25 + Math.abs(value) / peak,
+            )
+          : new THREE.Color(color).multiplyScalar(
+              0.24 + (0.48 * (y + 1)) / ny + 0.36 * (x % 3 === 0 ? 1 : 0),
+            ),
+      );
+    }
+    group.add(cells);
+  }
 }
 
 function addEdge(
@@ -192,34 +277,67 @@ function addEdge(
   selected: boolean,
   diffStatus: DiffStatus = 'unchanged',
 ): void {
-  const start = source.position.clone();
-  const end = target.position.clone();
-  const direction = end.clone().sub(start);
-  const length = direction.length();
-  if (length < 0.001) return;
-  direction.normalize();
-  const curve = new THREE.CatmullRomCurve3([
-    start.clone().addScaledVector(direction, 0.4),
-    start
-      .clone()
-      .lerp(end, 0.5)
-      .add(new THREE.Vector3(0, 0.55, 0.35)),
-    end.clone().addScaledVector(direction, -0.5),
-  ]);
+  const start = source.position.clone(),
+    end = target.position.clone();
+  const direction = end.clone().sub(start).normalize();
+  const extent = (g: THREE.Group) => {
+    const size = g.userData.size;
+    return (
+      Math.min(
+        size.width / Math.abs(direction.x),
+        size.height / Math.abs(direction.y),
+        size.depth / Math.abs(direction.z),
+      ) * 0.51
+    );
+  };
+  start.addScaledVector(direction, extent(source));
+  end.addScaledVector(direction, -extent(target));
+  const curve = new THREE.CatmullRomCurve3([start, start.clone().lerp(end, 0.5), end]);
   const points = curve.getPoints(22);
   const lineGeometry = new THREE.BufferGeometry().setFromPoints(points);
   const diffColor =
     diffStatus === 'unchanged' ? null : new THREE.Color(DIFF_STATUS_COLOR[diffStatus]);
   const lineMaterial = new THREE.LineBasicMaterial({
-    color: diffColor ? diffColor.getHex() : selected ? 0x8be9ff : 0x4b97ed,
+    color: diffColor ? diffColor.getHex() : selected ? 0x8be9ff : 0xa8dbff,
     transparent: true,
-    opacity: diffColor ? 0.96 : selected ? 0.95 : 0.4,
+    opacity: diffColor ? 0.96 : selected ? 1 : 0.87,
     depthWrite: false,
   });
   const line = new THREE.Line(lineGeometry, lineMaterial);
   line.userData.edgeId = edgeId;
   line.userData.diffStatus = diffStatus;
+  const routeColor = source.userData.routeColor ?? target.userData.routeColor;
+  if (routeColor) lineMaterial.color.set(routeColor);
   content.add(line);
+  if (content.userData.flow && selected) {
+    const cloud = new THREE.BufferGeometry();
+    cloud.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(96 * 3), 3));
+    const sparks = new THREE.Points(
+      cloud,
+      new THREE.PointsMaterial({
+        color: 0x67efff,
+        size: 0.105,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    content.add(sparks);
+    content.userData.flow.push((t: number) => {
+      const a = cloud.attributes.position;
+      for (let i = 0; i < a.count; i++) {
+        const v = start.clone().lerp(end, (t + i * 0.618) % 1);
+        a.setXYZ(
+          i,
+          v.x,
+          v.y + 0.18 * Math.sin(i * 37 + t * 5),
+          v.z + 0.18 * Math.cos(i * 23 + t * 4),
+        );
+      }
+      a.needsUpdate = true;
+    });
+    sparks.frustumCulled = false;
+  }
 
   const arrowGeometry = new THREE.ConeGeometry(0.16, 0.44, 8);
   const arrowMaterial = new THREE.MeshBasicMaterial({
@@ -229,8 +347,9 @@ function addEdge(
     depthWrite: false,
   });
   const arrow = new THREE.Mesh(arrowGeometry, arrowMaterial);
-  arrow.position.copy(end).addScaledVector(direction, -0.56);
+  arrow.position.copy(end).addScaledVector(direction, -0.22);
   arrow.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction);
+  if (routeColor) arrowMaterial.color.set(routeColor);
   content.add(arrow);
 }
 
@@ -257,16 +376,21 @@ function createLabel(
   label.dataset.nodeId = placement.node.id;
   const name = document.createElement('span');
   name.className = 'scene3d-three__label-name';
-  name.textContent = placement.stageLabel ?? placement.node.name;
+  name.textContent =
+    placement.branchLabel ??
+    placement.stageLabel ??
+    placement.node.name.split('.').at(-1) ??
+    placement.node.name;
   label.append(name);
   if (placement.stageDetail) {
     const detail = document.createElement('small');
     detail.className = 'scene3d-three__label-meta';
-    detail.dataset.labelMeta = 'stage';
+    detail.dataset.labelMeta =
+      showDimensions && placement.stageDetail.startsWith('[') ? 'dimensions' : 'stage';
     detail.textContent = placement.stageDetail;
     label.append(detail);
   }
-  if (showDimensions) {
+  if (showDimensions && !placement.stageDetail?.startsWith('[')) {
     const shape = placement.node.outputs[0]?.shape ?? placement.node.inputs[0]?.shape;
     const dimensions = document.createElement('small');
     dimensions.className = 'scene3d-three__label-meta';
@@ -284,7 +408,9 @@ function createLabel(
     label.append(parameters);
   }
   label.title = placement.stageLabel
-    ? `${placement.stageLabel} · ${placement.stageDetail ?? ''} · 双击进入模块拆解`
+    ? `${placement.stageLabel} · ${placement.stageDetail ?? ''}${
+        placement.node.kind === 'module' ? ' · 双击进入模块拆解' : ''
+      }`
     : `${placement.node.name} · ${placement.node.op_type}`;
   label.setAttribute(
     'aria-label',
@@ -548,7 +674,12 @@ export function ThreeStructureScene({
           setTrace(null);
           return;
         }
-        const loaded = await getModelTrace(ir.model_id, listing.items[0].id);
+        const latest = listing.items.find((item) => item.status === 'completed');
+        if (!latest) {
+          setTrace(null);
+          return;
+        }
+        const loaded = await getModelTrace(ir.model_id, latest.id);
         if (cancelled) return;
         setTrace(loaded);
       } catch (caught) {
@@ -630,7 +761,8 @@ export function ThreeStructureScene({
     host.appendChild(labelRenderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(0x06162c, 0.0062);
+    // Keep wide branch graphs readable even at long camera distances.
+    scene.fog = null;
     const content = new THREE.Group();
     content.name = 'structure-content';
     scene.add(content);
@@ -705,6 +837,7 @@ export function ThreeStructureScene({
       labelRenderer.setSize(width, height);
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
+      if (runtime.layout) fitCamera(runtime, runtime.layout);
     };
     const resizeObserver = new ResizeObserver(resize);
     resizeObserver.observe(host);
@@ -756,7 +889,13 @@ export function ThreeStructureScene({
     };
     const onDoubleClick = (event: MouseEvent) => {
       const node = pickNode(event);
-      if (node) toggleNode(node);
+      if (
+        node?.kind === 'module' &&
+        runtime.layout?.nodes.some((p) => p.stageRootIds?.includes(node.id))
+      ) {
+        useWorkspaceStore.getState().selectNode(node.id);
+        setSceneMode('explode');
+      } else if (node) toggleNode(node);
     };
     const setHover = (nodeId: string | null) => {
       if (runtime.hoveredNodeId === nodeId) return;
@@ -781,6 +920,10 @@ export function ThreeStructureScene({
     let frame = 0;
     const draw = () => {
       controls.update();
+      if (runtime.content.userData.playing)
+        runtime.content.userData.time = (runtime.content.userData.time ?? 0) + 0.012;
+      for (const update of runtime.content.userData.flow ?? [])
+        update(runtime.content.userData.time ?? 0);
       renderer.render(scene, camera);
       labelRenderer.render(scene, camera);
       frame = window.requestAnimationFrame(draw);
@@ -822,6 +965,10 @@ export function ThreeStructureScene({
     runtime.content = content;
     runtime.scene.add(content);
     runtime.layout = layout;
+    if (sceneMode === 'execution' && currentTraceEvent) {
+      content.userData.flow = [];
+      content.userData.playing = tracePlaying;
+    }
 
     if (layout.nodes.length > MAX_THREE_NODES) {
       if (shouldFitRef.current) {
@@ -850,7 +997,17 @@ export function ThreeStructureScene({
       const diffStatus = diff?.nodeStatus[node.id] ?? 'unchanged';
       const color =
         diffStatus === 'unchanged'
-          ? nodeColor(node, colorOverrides)
+          ? (colorOverrides[node.id] ??
+            placement.branchColor ??
+            (sceneMode === 'tensor'
+              ? '#209dff'
+              : placement.stageKind
+                ? placement.stageKind === 'head' || /decoder/i.test(node.name)
+                  ? '#9954ff'
+                  : placement.stageKind === 'block'
+                    ? '#297fff'
+                    : '#17bfff'
+                : nodeColor(node, colorOverrides)))
           : DIFF_STATUS_COLOR[diffStatus];
       const colorValue = new THREE.Color(color);
       const stageBlock = Boolean(placement.stageRootIds);
@@ -866,6 +1023,7 @@ export function ThreeStructureScene({
       const group = new THREE.Group();
       group.name = `node:${node.id}`;
       group.userData.nodeId = node.id;
+      group.userData.size = size;
       group.position.set(position[0], position[1], position[2]);
 
       const geometry = nodeGeometry(placement);
@@ -892,7 +1050,19 @@ export function ThreeStructureScene({
       });
       const mesh = new THREE.Mesh(geometry, material);
       mesh.userData.nodeId = node.id;
-      mesh.scale.setScalar(highlighted ? 1.055 : 1);
+      if (stageBlock || sceneMode === 'tensor') {
+        material.opacity = nodeOpacity * 0.33;
+        material.depthWrite = false;
+        if (layout.nodes.length <= 48)
+          lattice(
+            group,
+            placement,
+            color,
+            nodeOpacity,
+            sceneMode === 'tensor',
+            sceneMode === 'tensor' ? (selectedTraceObservation?.stats?.sample ?? []) : [],
+          );
+      } else mesh.scale.setScalar(highlighted ? 1.055 : 1);
       group.add(mesh);
 
       const edgeGeometry = new THREE.EdgesGeometry(geometry);
@@ -965,7 +1135,15 @@ export function ThreeStructureScene({
         showParams,
       );
       const label = new CSS2DObject(labelElement);
-      label.position.set(0, size.height / 2 + 0.46, 0);
+      label.position.set(
+        0,
+        stageBlock
+          ? size.height / 2 + size.depth * 0.18 + 1.35
+          : sceneMode === 'tensor'
+            ? size.height / 2 + 1.1
+            : 0,
+        0,
+      );
       group.add(label);
       if (diffStatus !== 'unchanged') {
         labelElement.classList.add(`is-diff-${diffStatus}`);
@@ -974,6 +1152,10 @@ export function ThreeStructureScene({
       }
       if (traceActive) labelElement.classList.add('is-trace-active');
       if (branchPointIds.has(node.id)) labelElement.classList.add('is-branch-point');
+      if (placement.branchLabel) {
+        labelElement.classList.add('is-route');
+        group.userData.routeColor = placement.layer === 1 ? color : null;
+      }
       if (stageRootIds) labelElement.classList.add('is-stage');
       content.add(group);
       nodeGroups.set(node.id, group);
@@ -1018,6 +1200,9 @@ export function ThreeStructureScene({
     sceneMode,
     selectedTopRootId,
     traceStageRootId,
+    currentTraceEvent,
+    tracePlaying,
+    selectedTraceObservation,
     traceHighlightId,
     visibleEdgeDiff,
   ]);
@@ -1043,9 +1228,11 @@ export function ThreeStructureScene({
           ? `${layout.focus.name} · ${layout.focus.childCount} 个子节点 · ${layout.edges.length} 条内部边`
           : '没有可拆解的模块'
         : sceneMode === 'tensor'
-          ? `${selectedTensor?.dtype ?? '—'} · ${formatShape(selectedTensor?.shape ?? null)} · 真实激活统计`
+          ? `${selectedTensor?.dtype ?? '—'} · ${formatShape(selectedTensor?.shape ?? null)} · ${selectedTraceObservation?.stats ? '实测激活' : '静态形状'}`
           : sceneMode === 'branch'
-            ? `${layout.nodes.length} 节点 · ${layout.branchPointCount ?? 0} 分支点 · ${layout.branchLaneCount ?? 0} 条分支带`
+            ? layout.nodes[0]?.branchLabel
+              ? `MoE · ${layout.branchLaneCount} 个专家 · 路由结构示意`
+              : `${layout.nodes.length} 节点 · ${layout.branchPointCount ?? 0} 分支点 · ${layout.branchLaneCount ?? 0} 条分支带`
             : traceLoading
               ? '正在读取最新 Trace…'
               : currentTraceEvent
@@ -1109,12 +1296,12 @@ export function ThreeStructureScene({
 
   return (
     <div
-      className={`scene3d scene3d--three${layout.nodes.length > 12 ? ' scene3d--label-quiet' : ''}`}
+      className={`scene3d scene3d--three${isFullscreen ? ' is-fullscreen' : ''}${layout.nodes.length > 12 ? ' scene3d--label-quiet' : ''}`}
       ref={sceneRootRef}
       data-layout-nodes={layout.nodes.length}
       data-layout-layers={layout.layerCount}
       data-depth-count={layout.depthCount}
-      data-stage-count={layout.stages.length}
+      data-stage-count={useStageBlocks ? layout.nodes.length : layout.stages.length}
       data-scene-mode={sceneMode}
       data-branch-points={layout.branchPointCount ?? 0}
       data-branch-lanes={layout.branchLaneCount ?? 0}
@@ -1490,7 +1677,9 @@ export function ThreeStructureScene({
             </div>
           ) : !trace || traceEvents.length === 0 ? (
             <div className="scene3d-tracebar__message">
-              还没有真实 Trace。请到「动态演示」页签运行一次前向，再回来逐步查看。
+              {ir.framework === 'pytorch'
+                ? '还没有真实 Trace。请到「动态演示」运行一次前向。'
+                : 'ONNX 仅支持静态结构，动态计算需要 PyTorch Trace。'}
             </div>
           ) : (
             <>
@@ -1513,7 +1702,10 @@ export function ThreeStructureScene({
                   aria-label={tracePlaying ? '暂停 Trace' : '播放 Trace'}
                   title={tracePlaying ? '暂停' : '逐步播放真实执行'}
                   disabled={traceEvents.length < 2}
-                  onClick={() => setTracePlaying((playing) => !playing)}
+                  onClick={() => {
+                    if (traceIndex === traceEvents.length - 1) setTraceIndex(0);
+                    setTracePlaying((playing) => !playing);
+                  }}
                 >
                   {tracePlaying ? <Pause size={15} /> : <Play size={15} />}
                 </button>

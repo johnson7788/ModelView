@@ -6360,3 +6360,104 @@
   opacity: 1;
   pointer-events: auto;
 }
+
+.scene3d--three.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 210;
+  height: 100dvh;
+  width: 100vw;
+}
+.scene3d--three .scene3d-three__body {
+  background: radial-gradient(ellipse at 46% 54%, #0c2e51 0%, #061529 49%, #040e1d 100%);
+  overflow: hidden;
+}
+.scene3d-three__body::before {
+  content: '';
+  position: absolute;
+  inset: 33% -40% -34%;
+  transform: perspective(240px) rotateX(58deg);
+  background-image:
+    linear-gradient(#348fea26 1px, transparent 1px),
+    linear-gradient(90deg, #348fea26 1px, transparent 1px);
+  background-size: 32px 32px;
+  mask-image: linear-gradient(transparent, #000 50%, transparent);
+  pointer-events: none;
+}
+.scene3d--three .scene3d-three__hud {
+  top: 10px;
+  left: 12px;
+  max-width: 70%;
+}
+.scene3d--three .scene3d-three__hud > span {
+  display: none;
+}
+.scene3d--three .scene3d-three__hud strong {
+  font-size: 10px;
+  color: #92bada;
+}
+.scene3d--three .scene3d-three__label.is-stage,
+.scene3d--three[data-scene-mode='tensor'] .scene3d-three__label {
+  background: none;
+  border: none;
+  box-shadow: none;
+  text-shadow:
+    0 1px 4px #001123,
+    0 0 10px #001123;
+  color: white;
+  padding: 2px;
+}
+.scene3d--three .scene3d-three__label.is-stage .scene3d-three__label-meta {
+  color: #bddaff;
+  font-size: 9px;
+}
+.scene3d--three .scene3d-three__label.is-stage.is-selected,
+.scene3d--three .scene3d-three__label.is-stage.is-trace-active {
+  color: #8ff6ff;
+  text-shadow: 0 0 10px #24adff;
+}
+.scene3d--three[data-scene-mode='tensor'] .scene3d-three__viewport {
+  margin-right: 28%;
+}
+.scene3d--three .scene3d-tensor-card {
+  left: auto;
+  right: 12px;
+  bottom: auto;
+  top: 52%;
+  transform: translateY(-44%);
+  width: 28%;
+  pointer-events: auto;
+  max-height: 74%;
+  overflow: auto;
+}
+.scene3d--three .scene3d-tensor-card dl {
+  grid-template-columns: repeat(2, 1fr);
+}
+.scene3d--three .scene3d-tensor-card :is(dt, dd, small, .scene3d-tensor-card__heatmap > span),
+.scene3d--three .scene3d-three__axis-label {
+  font-size: 10px;
+}
+.scene3d--three .scene3d-three__mode-tabs button,
+.scene3d--three .scene3d-three__mode-actions button {
+  font-size: 10px;
+  color: #bddef8;
+}
+.scene3d--three:is([data-scene-mode='explode'], [data-scene-mode='branch']) .scene3d-three__label {
+  font-size: 10px;
+  max-width: 99px;
+  color: white;
+  border-color: var(--node-color);
+  background: color-mix(in srgb, var(--node-color) 32%, #071d37);
+}
+.scene3d--three .scene3d-tracebar .scene3d__range {
+  background: #254a6e;
+}
+
+.scene3d--three[data-scene-mode='branch'] .scene3d-three__label.is-route {
+  font: 600 14px var(--nv-sans);
+  max-width: none;
+  padding: 5px 9px;
+  box-shadow: 0 0 18px color-mix(in srgb, var(--node-color) 35%, transparent);
+  text-shadow: 0 1px 3px #000;
+  border-radius: 5px;
+}

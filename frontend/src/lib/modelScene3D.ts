@@ -30,6 +30,8 @@ export interface SceneNodePlacement {
   stageDetail?: string;
   stageKind?: 'input' | 'embedding' | 'block' | 'head' | 'output' | 'module' | 'other';
   stageStackCount?: number;
+  branchLabel?: string;
+  branchColor?: string;
   stageNodeCount?: number;
   stageParamTotal?: number;
 }
@@ -509,23 +511,16 @@ export function layoutExplodedModule(
   if (children.length === 0) return null;
 
   const childIds = new Set(children.map((node) => node.id));
-  const edgeMap = new Map<string, SceneEdgePlacement>();
-  for (const edge of ir.edges) {
-    if (!childIds.has(edge.source) || !childIds.has(edge.target)) continue;
-    const key = `${edge.source}→${edge.target}`;
-    const current = edgeMap.get(key);
-    if (current) {
-      if (!current.tensors.includes(edge.tensor)) current.tensors.push(edge.tensor);
-    } else {
-      edgeMap.set(key, {
-        id: `explode:${key}`,
-        source: edge.source,
-        target: edge.target,
-        tensors: [edge.tensor],
-      });
-    }
-  }
-  const edges = [...edgeMap.values()];
+  const expanded: Record<string, boolean> = {};
+  for (
+    let n: ModelNode | undefined = moduleNode;
+    n;
+    n = n.parent_id ? byId.get(n.parent_id) : undefined
+  )
+    expanded[n.id] = true;
+  const edges = buildVisibleEdges(ir, expanded, byId).filter(
+    (e) => childIds.has(e.source) && childIds.has(e.target),
+  );
   const order = nodeOrderMap(ir);
   const rank = computeRanks(children, edges, order, byId);
   const maxRank = Math.max(...rank.values());
@@ -536,7 +531,7 @@ export function layoutExplodedModule(
       left.id.localeCompare(right.id),
   );
   const layerSpacing = options.layerSpacing ?? DEFAULT_LAYER_SPACING;
-  const columnGap = Math.max(2.8, Math.min(4.6, layerSpacing * 0.72));
+  const columnGap = 2.8 + layerSpacing * 0.45;
   const columns = new Map<number, ModelNode[]>();
   for (const node of ordered) {
     const layer = rank.get(node.id) ?? 0;
@@ -552,10 +547,10 @@ export function layoutExplodedModule(
         node,
         position: [
           (layer - maxRank / 2) * columnGap,
-          (index - (column.length - 1) / 2) * 2.35,
+          ((column.length - 1) / 2 - index) * 3.1,
           0,
         ] as SceneVec3,
-        size: sceneNodeSize(node),
+        size: { width: 3.35, height: 1.45, depth: 0.65 },
         rootId: moduleNode.id,
         layer,
         depth: Math.max(1, hierarchyDepth(node, byId) - hierarchyDepth(moduleNode, byId)),
@@ -591,6 +586,75 @@ export function layoutBranchScene3D(
   expanded: Record<string, boolean>,
   options: SceneLayoutOptions = {},
 ): ModelSceneLayout {
+  // Project one explicit MoE container to its routing semantics. Routing
+  // arrows denote gate contributions, not observed expert activation.
+  const blocks = ir.nodes.filter((n) => n.op_type === 'SparseMoEBlock');
+  const block = blocks[0];
+  if (blocks.length === 1 && block && !new Set(options.hiddenRootIds).size) {
+    const byId = indexNodes(ir);
+    const children = orderedChildren(ir, block);
+    const router = children.find((n) => n.op_type === 'TopKRouter');
+    const list = children.find((n) => n.op_type === 'ModuleList');
+    const experts = list ? orderedChildren(ir, list).filter((n) => n.op_type === 'Expert') : [];
+    const merge = children.filter((n) => n.op_type.toLowerCase() === 'add').at(-1);
+    const output = ir.nodes.filter((n) => n.io_role === 'output');
+    if (router && merge && experts.length >= 2 && experts.length <= 8 && output.length === 1) {
+      const spacing = options.layerSpacing ?? DEFAULT_LAYER_SPACING;
+      const nodes: SceneNodePlacement[] = [];
+      const edges: SceneEdgePlacement[] = [];
+      function box(
+        node: ModelNode,
+        label: string,
+        x: number,
+        y: number,
+        layer: number,
+        color: string,
+      ) {
+        nodes.push({
+          node,
+          position: [x, y, 0],
+          layer,
+          depth: hierarchyDepth(node, byId),
+          rootId: rootOf(node, byId).id,
+          size: { width: layer === 1 ? 3.55 : 4.2, height: layer === 1 ? 1.85 : 1.16, depth: 0.96 },
+          branchLabel: label,
+          branchColor: color,
+        });
+      }
+      function join(a: ModelNode, b: ModelNode) {
+        edges.push({ source: a.id, target: b.id, id: `route:${a.id}→${b.id}`, tensors: [] });
+      }
+      box(router, 'Router', 0, 4.4, 0, '#289aff');
+      const palette = ['#429bff', '#27e2c2', '#b584ff', '#ff9a55'];
+      experts.forEach((expert, i) => {
+        box(
+          expert,
+          `Expert ${i + 1}`,
+          (i - (experts.length - 1) / 2) * Math.max(4.6, spacing),
+          0.8,
+          1,
+          palette[i % 4],
+        );
+        join(router, expert);
+        join(expert, merge);
+      });
+      box(merge, 'Aggregation', 0, -2.65, 2, '#778cfb');
+      box(output[0], 'Output', 0, -5.1, 3, '#3aa9ec');
+      join(merge, output[0]);
+      return {
+        nodes,
+        edges,
+        roots: [],
+        stages: [],
+        bounds: measureBounds(nodes),
+        layerCount: 4,
+        depthCount: Math.max(...nodes.map((n) => n.depth)) + 1,
+        layerSpacing: spacing,
+        branchPointCount: 1,
+        branchLaneCount: experts.length,
+      };
+    }
+  }
   const base = layoutModelScene3D(ir, expanded, options);
   if (base.nodes.length === 0) {
     return { ...base, branchPointCount: 0, branchLaneCount: 0 };
@@ -662,10 +726,14 @@ export function layoutBranchScene3D(
   const placements = base.nodes.map((placement) => {
     const value = Number((lane.get(placement.node.id) ?? 0).toFixed(4));
     const index = laneIndex.get(value) ?? 0;
-    const z = (index - (laneValues.length - 1) / 2) * 3.4;
+    const z = (index - (laneValues.length - 1) / 2) * 0.6;
     return {
       ...placement,
-      position: [placement.position[0], yOffset.get(placement.node.id) ?? 0, z] as SceneVec3,
+      position: [
+        placement.position[0] * 1.23,
+        z * 5 + (yOffset.get(placement.node.id) ?? 0),
+        z,
+      ] as SceneVec3,
     };
   });
   return {
@@ -712,19 +780,19 @@ function architectureGroupSize(
   if (kind === 'block') {
     const side = 3.4 + Math.min(2.2, Math.log2(descendants + 1) * 0.44);
     return {
-      width: side * (0.92 + groupCount * 0.09) * paramScale,
-      height: side * paramScale,
+      width: side * (1.1 + Math.min(6, groupCount) * 0.12) * paramScale,
+      height: side * 1.24 * paramScale,
       depth: side * 0.84 * paramScale,
     };
   }
   if (kind === 'input' || kind === 'output') {
-    return { width: 1.55 * paramScale, height: 3.2 * paramScale, depth: 1.5 * paramScale };
+    return { width: 1.55 * paramScale, height: 4.9 * paramScale, depth: 1.5 * paramScale };
   }
   if (kind === 'embedding') {
-    return { width: 2.15 * paramScale, height: 2.8 * paramScale, depth: 1.85 * paramScale };
+    return { width: 2.15 * paramScale, height: 4.1 * paramScale, depth: 1.85 * paramScale };
   }
   if (kind === 'head') {
-    return { width: 2.75 * paramScale, height: 2.25 * paramScale, depth: 2.25 * paramScale };
+    return { width: 3.25 * paramScale, height: 3.6 * paramScale, depth: 2.25 * paramScale };
   }
   if (kind === 'module') {
     const side = 2.5 + Math.min(1.6, Math.log2(descendants + 1) * 0.3);
@@ -751,21 +819,98 @@ export function layoutArchitectureScene(
   const byId = indexNodes(ir);
   const hidden = new Set(options.hiddenRootIds ?? []);
   const roots = orderedTopLevelNodes(ir).filter((node) => !hidden.has(node.id));
+  // ONNX graphs from GNN exports have no nn.Module hierarchy: every op is a
+  // top-level node. Rendering one stage block per op would produce 100+
+  // columns. Collapse a flat op graph into topology bands while keeping the
+  // real IO tensor groups visible on either side.
+  const flatGraph = roots.length > 12 && roots.every((node) => node.kind !== 'module');
   const groups: ModelNode[][] = [];
-  for (const root of roots) {
-    const previous = groups.at(-1);
-    const previousRoot = previous?.[0];
-    if (
-      previous &&
-      previousRoot &&
-      root.kind === 'module' &&
-      previousRoot.kind === 'module' &&
-      previousRoot.op_type === root.op_type &&
-      stageName(previousRoot) === stageName(root)
-    ) {
-      previous.push(root);
-    } else {
-      groups.push([root]);
+  let flatMeta:
+    | {
+        label: string;
+        detail: string;
+        kind: NonNullable<SceneNodePlacement['stageKind']>;
+        stackCount: number;
+        nodeCount: number;
+      }[]
+    | null = null;
+  if (flatGraph) {
+    const inputs = roots.filter((node) => node.kind === 'io' && node.io_role === 'input');
+    const outputs = roots.filter((node) => node.kind === 'io' && node.io_role === 'output');
+    const ops = roots.filter((node) => node.kind === 'op');
+    if (inputs.length > 0) {
+      groups.push(inputs);
+      flatMeta ??= [];
+      flatMeta.push({
+        label: `输入 ×${inputs.length}`,
+        detail: `${inputs.length} 个张量`,
+        kind: 'input',
+        stackCount: 1,
+        nodeCount: 0,
+      });
+    }
+    if (ops.length > 0) {
+      const visibleIds = new Set(roots.map((node) => node.id));
+      const rankEdges = buildVisibleEdges(ir, {})
+        .filter((edge) => visibleIds.has(edge.source) && visibleIds.has(edge.target))
+        .map((edge) => ({
+          id: edge.id,
+          source: edge.source,
+          target: edge.target,
+          tensors: edge.tensors,
+        }));
+      const order = nodeOrderMap(ir);
+      const ranks = computeRanks(roots, rankEdges, order, byId);
+      const sorted = [...ops].sort(
+        (left, right) =>
+          (ranks.get(left.id) ?? 0) - (ranks.get(right.id) ?? 0) ||
+          (order.get(left.id) ?? 0) - (order.get(right.id) ?? 0),
+      );
+      const bandCount = Math.min(5, Math.max(4, Math.round(Math.sqrt(ops.length) / 2)));
+      const bandSize = Math.max(1, Math.ceil(sorted.length / bandCount));
+      const totalBands = Math.max(1, Math.floor((sorted.length - 1) / bandSize) + 1);
+      flatMeta ??= [];
+      for (let band = 0; band < totalBands; band += 1) {
+        const members = sorted.slice(band * bandSize, (band + 1) * bandSize);
+        if (members.length === 0) continue;
+        const bandRanks = new Set(members.map((node) => ranks.get(node.id) ?? 0));
+        groups.push(members);
+        flatMeta.push({
+          label: `算子阶段 ${band + 1}`,
+          detail: `${members.length} 算子 · ${bandRanks.size} 层`,
+          kind: 'block',
+          stackCount: Math.min(8, Math.max(1, bandRanks.size)),
+          nodeCount: members.length,
+        });
+      }
+    }
+    if (outputs.length > 0) {
+      groups.push(outputs);
+      flatMeta ??= [];
+      flatMeta.push({
+        label: `输出 ×${outputs.length}`,
+        detail: `${outputs.length} 个张量`,
+        kind: 'output',
+        stackCount: 1,
+        nodeCount: 0,
+      });
+    }
+  } else {
+    for (const root of roots) {
+      const previous = groups.at(-1);
+      const previousRoot = previous?.[0];
+      if (
+        previous &&
+        previousRoot &&
+        root.kind === 'module' &&
+        previousRoot.kind === 'module' &&
+        previousRoot.op_type === root.op_type &&
+        stageName(previousRoot) === stageName(root)
+      ) {
+        previous.push(root);
+      } else {
+        groups.push([root]);
+      }
     }
   }
   if (groups.length === 0) {
@@ -783,13 +928,17 @@ export function layoutArchitectureScene(
 
   const rootToPlacement = new Map<string, string>();
   const blocks: SceneNodePlacement[] = [];
-  for (const group of groups) {
+  for (const [groupIndex, group] of groups.entries()) {
     const primary = group[0];
-    const kind = architectureStageKind(primary);
-    const descendants = group.reduce((total, root) => total + subtreeNodeCount(root, byId), 0);
+    const flat = flatMeta?.[groupIndex] ?? null;
+    const kind = flat?.kind ?? architectureStageKind(primary);
+    const descendants = flat
+      ? flat.nodeCount
+      : group.reduce((total, root) => total + subtreeNodeCount(root, byId), 0);
     const parameters = group.reduce((total, root) => total + (root.parameters?.total ?? 0), 0);
     const label =
-      kind === 'input'
+      flat?.label ??
+      (kind === 'input'
         ? ir.inputs.length > 1
           ? `Input · ${primary.name}`
           : 'Input'
@@ -801,17 +950,18 @@ export function layoutArchitectureScene(
             ? 'Embedding'
             : group.length > 1
               ? `${stageName(primary)} ×${group.length}`
-              : primary.name;
+              : primary.name);
     const shape = primary.outputs[0]?.shape ?? primary.inputs[0]?.shape ?? null;
     const detail =
-      descendants > 0
+      flat?.detail ??
+      (descendants > 0
         ? `${group.length > 1 ? `${group.length} 层 · ` : ''}${descendants} 内部节点`
-        : formatShape(shape);
+        : formatShape(shape));
     for (const root of group) rootToPlacement.set(root.id, primary.id);
     blocks.push({
       node: primary,
       position: [0, 0, 0],
-      size: architectureGroupSize(kind, group.length, descendants, parameters),
+      size: architectureGroupSize(kind, flat ? 1 : group.length, descendants, parameters),
       rootId: primary.id,
       layer: blocks.length,
       depth: group.length > 1 ? 1 : 0,
@@ -819,7 +969,7 @@ export function layoutArchitectureScene(
       stageLabel: label,
       stageDetail: detail,
       stageKind: kind,
-      stageStackCount: group.length,
+      stageStackCount: flat?.stackCount ?? group.length,
       stageNodeCount: descendants,
       stageParamTotal: parameters,
     });

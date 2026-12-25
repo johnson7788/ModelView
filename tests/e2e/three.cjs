@@ -180,7 +180,8 @@ async function main() {
     const canvas = page.locator('.scene3d-three__canvas');
     const box = await canvas.boundingBox();
     assert(box, '3D canvas has no bounding box');
-    const blockLabel = page.getByRole('button', { name: '选择阶段 Transformer block ×2', exact: true });
+    // A peripheral landmark moves under rotation even when the center block is on the orbit axis.
+    const blockLabel = page.getByRole('button', { name: '选择阶段 Input', exact: true });
     const before = await blockLabel.boundingBox();
     assert(before, 'selected stage label missing');
     const startX = box.x + 60;
