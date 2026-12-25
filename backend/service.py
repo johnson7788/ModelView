@@ -14,12 +14,18 @@ from fastapi import UploadFile
 from backend.core.config import Settings
 from backend.core.errors import ApiError, ParseFailure
 from backend.example_catalog import EXAMPLE_BY_SLUG, EXAMPLE_SPECS, ExampleSpec, examples_root
+from backend.hub_architecture import (
+    HubArchitectureError,
+    build_architecture_ir,
+    fetch_hub_snapshot,
+)
 from backend.parsers.pytorch_analysis import estimate_flops
 from backend.parsers.pytorch_runner import parse_pytorch_isolated
 from backend.parsers.pytorch_trace_runner import run_pytorch_trace_isolated
 from backend.parsers.runner import parse_onnx_isolated
 from backend.repository import ModelRepository, utc_now
 from backend.schemas.api import (
+    ArchitectureImportRequest,
     ExampleSummary,
     ModelArtifact,
     ModelRecord,
@@ -331,6 +337,84 @@ class ModelService:
             for upload in uploads:
                 await upload.close()
 
+    def import_hub_architecture(self, payload: ArchitectureImportRequest) -> ModelRecord:
+        """Build a config-derived logical graph without downloading model weights."""
+
+        try:
+            snapshot = fetch_hub_snapshot(
+                payload.reference,
+                provider=payload.provider,
+                timeout=self.settings.hub_timeout_seconds,
+                max_metadata_bytes=self.settings.hub_max_metadata_bytes,
+                hf_endpoints=self.settings.hub_hf_endpoints,
+                modelscope_endpoint=self.settings.hub_modelscope_endpoint,
+            )
+        except HubArchitectureError as exc:
+            raise ApiError(exc.status_code, exc.code, exc.message) from exc
+
+        config_digest = hashlib.sha256(snapshot.config_bytes).hexdigest()
+        model_id = "arch-" + hashlib.sha256(
+            f"{snapshot.provider}:{snapshot.repo_id}:{config_digest}".encode()
+        ).hexdigest()[:12]
+        ir_path = self.settings.model_dir(model_id) / "ir.json"
+        existing = self.repository.get(model_id)
+        if existing is not None and ir_path.is_file():
+            return existing
+        if existing is not None:
+            self.delete_model(model_id)
+
+        name = snapshot.repo_id.rsplit("/", 1)[-1].strip()[:120] or snapshot.repo_id
+        try:
+            ir, _architecture_info = build_architecture_ir(snapshot, model_id, name, "config")
+        except HubArchitectureError as exc:
+            raise ApiError(exc.status_code, exc.code, exc.message) from exc
+
+        model_dir = self.settings.model_dir(model_id)
+        model_dir.mkdir(parents=True, exist_ok=False)
+        try:
+            content_files: list[tuple[str, bytes, str, str]] = [
+                ("config.json", snapshot.config_bytes, "config", "config.json")
+            ]
+            if snapshot.index_bytes is not None:
+                content_files.append(
+                    (
+                        "weights-index.json",
+                        snapshot.index_bytes,
+                        "index",
+                        snapshot.index_filename or "model.safetensors.index.json",
+                    )
+                )
+            artifacts: list[ModelArtifact] = []
+            digest = hashlib.sha256()
+            total_size = 0
+            for stored_name, content, role, source_name in content_files:
+                (model_dir / stored_name).write_bytes(content)
+                digest.update(content)
+                total_size += len(content)
+                artifacts.append(
+                    ModelArtifact(role=role, filename=source_name, size=len(content))
+                )
+            (model_dir / "ir.json").write_text(ir.model_dump_json(indent=2), encoding="utf-8")
+            now = utc_now()
+            record = ModelRecord(
+                id=model_id,
+                name=name,
+                version="config",
+                format="architecture",
+                original_filename=snapshot.repo_id,
+                file_size=total_size,
+                sha256=digest.hexdigest(),
+                created_at=now,
+                updated_at=now,
+                parse_status="parsed",
+                artifacts=artifacts,
+                summary=ir.summary,
+            )
+            return self.repository.create(record)
+        except Exception:
+            shutil.rmtree(model_dir, ignore_errors=True)
+            raise
+
     async def _write_upload(self, upload: UploadFile, target: Path, already_written: int) -> int:
         """Stream one upload while enforcing the shared per-model size budget."""
         size = 0
@@ -361,6 +445,8 @@ class ModelService:
 
         record = self.repository.get(model_id)
         if record is None:
+            return
+        if record.format == "architecture":
             return
         model_dir = self.settings.model_dir(model_id)
         logger.info("parse_start model_id=%s size=%s", model_id, record.file_size)
@@ -507,6 +593,12 @@ class ModelService:
         )
         code_path = self.settings.model_dir(model_id) / "model.py"
         if code_artifact is None or not code_path.is_file():
+            if record.format == "architecture":
+                raise ApiError(
+                    404,
+                    "SOURCE_NOT_AVAILABLE",
+                    "配置推导图来自 config.json，没有可查看的模型源码。",
+                )
             raise ApiError(
                 404,
                 "SOURCE_NOT_AVAILABLE",
@@ -533,6 +625,12 @@ class ModelService:
         if record.parse_status != "parsed":
             raise ApiError(409, "MODEL_NOT_PARSED", "模型尚未解析完成，不能执行前向。")
         if record.format != "pytorch":
+            if record.format == "architecture":
+                raise ApiError(
+                    422,
+                    "TRACE_UNSUPPORTED_FORMAT",
+                    "配置推导图没有下载权重，不能运行真实前向 Trace。请导入可执行的 PyTorch 模型。",
+                )
             raise ApiError(
                 422,
                 "TRACE_UNSUPPORTED_FORMAT",

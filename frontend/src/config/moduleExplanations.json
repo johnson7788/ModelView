@@ -367,6 +367,23 @@
       ]
     },
     {
+      "opTypes": ["DecoderStack"],
+      "label": "Decoder Stack · 解码器层堆叠",
+      "summary": "由 config 推导的重复解码器层模板：RMSNorm → Attention → 残差 → RMSNorm → FFN/MoE → 残差。",
+      "role": "用一层模板和 layer_count 概括整个解码器堆叠；展开后的节点不是逐层复制，权重也未加载。",
+      "cues": [
+        "核对 attributes.layer_count 与 config.json 的 num_hidden_layers",
+        "节点代表重复模式，不是实际 40 份独立权重"
+      ]
+    },
+    {
+      "opTypes": ["RMSNorm"],
+      "label": "RMSNorm · 均方根归一化",
+      "summary": "按向量的均方根缩放后再乘可学习缩放系数；不减去均值，计算比 LayerNorm 更省。",
+      "role": "常见于 LLaMA、Qwen、DeepSeek 的 attention/FFN 前置归一化与最终归一化。",
+      "cues": ["只看 RMS，不减均值", "通常保留一个可学习的缩放参数"]
+    },
+    {
       "opTypes": ["JEPAEncoder"],
       "label": "JEPAEncoder · JEPA 观测编码器",
       "summary": "Conv2d 把图像切成 patch，flatten / transpose 成 token，再加位置编码并由 LayerNorm、Linear 投影。",

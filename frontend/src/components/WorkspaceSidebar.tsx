@@ -19,6 +19,7 @@ import { Link } from 'react-router-dom';
 
 import { listModels, toErrorMessage } from '../lib/api';
 import { formatCompactNumber, formatInteger, formatShape } from '../lib/format';
+import { hubArchitectureInfo } from '../lib/hubArchitecture';
 import type { ModelIR, ModelRecord } from '../types/model';
 
 const MODEL_ICONS = [Box, BrainCircuit, Orbit, Layers, Waypoints, Workflow, Cpu];
@@ -161,7 +162,8 @@ export function ModelInfoPanel({
   const topModuleCount = ir.nodes.filter(
     (node) => node.kind === 'module' && node.parent_id === null,
   ).length;
-  const layerCount = blockCount || topModuleCount;
+  const hubInfo = hubArchitectureInfo(ir);
+  const layerCount = hubInfo?.layer_count ?? (blockCount || topModuleCount);
   const inputShape = ir.inputs[0];
   const outputShape = ir.outputs[0];
   const inputShapeText = inputShape
@@ -183,7 +185,13 @@ export function ModelInfoPanel({
   const bundleRoles = artifacts
     .filter((artifact) => artifact.role !== 'model')
     .map((artifact) =>
-      artifact.role === 'code' ? '代码' : artifact.role === 'config' ? '配置' : '权重',
+      artifact.role === 'code'
+        ? '代码'
+        : artifact.role === 'config'
+          ? '配置'
+          : artifact.role === 'index'
+            ? '索引'
+            : '权重',
     );
 
   return (
@@ -235,16 +243,30 @@ export function ModelInfoPanel({
           </div>
         )}
         <div>
-          <dt>参数量</dt>
+          <dt>{hubInfo ? '参数估算' : '参数量'}</dt>
           <dd title={formatInteger(ir.summary.total_parameters)}>
             {formatCompactNumber(ir.summary.total_parameters)}
           </dd>
         </div>
         <div>
-          <dt title="顶层 category=block 的模块数；与 3D 的执行级 / 深度层不是同一口径">
-            Block 层数
+          <dt
+            title={
+              hubInfo
+                ? '来自 config.json 的层数字段（num_hidden_layers 等）'
+                : '顶层 category=block 的模块数；与 3D 的执行级 / 深度层不是同一口径'
+            }
+          >
+            {hubInfo ? '模型层数' : 'Block 层数'}
           </dt>
-          <dd title="顶层 Transformer Block 数（不是 3D 的拓扑执行级）">{layerCount || '—'}</dd>
+          <dd
+            title={
+              hubInfo
+                ? '来自 config.json 的模型层数字段'
+                : '顶层 Transformer Block 数（不是 3D 的拓扑执行级）'
+            }
+          >
+            {layerCount || '—'}
+          </dd>
         </div>
         <div>
           <dt>计算量</dt>

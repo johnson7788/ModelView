@@ -15,6 +15,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNo
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
 import { FlowAnimationPanel } from '../components/FlowAnimationPanel';
+import { ArchitectureSourceBanner } from '../components/ArchitectureSourceBanner';
 import { GraphCanvas } from '../components/GraphCanvas';
 import { ModelOutline } from '../components/ModelOutline';
 import { ModelStatsPanel } from '../components/ModelStatsPanel';
@@ -320,9 +321,11 @@ function WorkspaceExplorer({ record, ir }: WorkspaceExplorerProps) {
                     className={viewMode === 'trace' ? 'is-active' : ''}
                     disabled={ir.framework !== 'pytorch'}
                     title={
-                      ir.framework === 'pytorch'
-                        ? '真实 Trace · 动态演示'
-                        : '真实前向 Trace 目前仅支持 PyTorch 模型'
+                      ir.format === 'architecture'
+                        ? '配置推导图没有下载权重，不能执行真实 Trace'
+                        : ir.framework === 'pytorch'
+                          ? '真实 Trace · 动态演示'
+                          : '真实前向 Trace 目前仅支持 PyTorch 模型'
                     }
                     onClick={() => setViewMode('trace')}
                   >
@@ -343,6 +346,7 @@ function WorkspaceExplorer({ record, ir }: WorkspaceExplorerProps) {
                 </div>
                 <WorkspaceToolbar ir={ir} viewMode={viewMode} onViewModeChange={setViewMode} />
               </div>
+              <ArchitectureSourceBanner ir={ir} />
 
               <div className="nv-panel structure-card">
                 <Suspense fallback={<div className="nv-panel-loading">正在加载视图模块…</div>}>

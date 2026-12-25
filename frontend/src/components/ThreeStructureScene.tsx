@@ -1350,7 +1350,7 @@ export function ThreeStructureScene({
 
   return (
     <div
-      className={`scene3d scene3d--three${isFullscreen ? ' is-fullscreen' : ''}${layout.nodes.length > 12 ? ' scene3d--label-quiet' : ''}`}
+      className={`scene3d scene3d--three${isFullscreen ? ' is-fullscreen' : ''}${layout.nodes.length > 12 ? ' scene3d--label-quiet' : ''}${useStageBlocks && layout.nodes.length > 5 ? ' scene3d--dense-stages' : ''}`}
       ref={sceneRootRef}
       data-layout-nodes={layout.nodes.length}
       data-layout-layers={layout.layerCount}
@@ -1367,6 +1367,7 @@ export function ThreeStructureScene({
       data-hidden-roots={hiddenRootIds.size}
       data-node-opacity={nodeOpacity.toFixed(2)}
       data-show-edges={showEdges ? '1' : '0'}
+      data-show-dimensions={showDimensions ? '1' : '0'}
       data-diff-enabled={diff ? 'true' : 'false'}
     >
       <div className="scene3d-three__modebar" role="toolbar" aria-label="3D 视图控制栏">
@@ -1733,7 +1734,9 @@ export function ThreeStructureScene({
             <div className="scene3d-tracebar__message">
               {ir.framework === 'pytorch'
                 ? '还没有真实 Trace。请到「动态演示」运行一次前向。'
-                : 'ONNX 仅支持静态结构，动态计算需要 PyTorch Trace。'}
+                : ir.format === 'architecture'
+                  ? '配置推导图未加载权重，不能执行真实前向；动态计算需要可执行的 PyTorch 模型。'
+                  : 'ONNX 仅支持静态结构，动态计算需要 PyTorch Trace。'}
             </div>
           ) : (
             <>

@@ -631,7 +631,9 @@ export function NodeInspector({ ir, node, onSelect, onClose }: NodeInspectorProp
               ) : (
                 node.category === 'attention' && (
                   <p className="detail-empty-line">
-                    当前 ONNX 视图仅展示静态结构，未采集注意力权重。
+                    {ir.format === 'architecture'
+                      ? '配置推导图没有加载权重，未采集注意力权重。可查看配置中的 heads / kv_heads / head_dim。'
+                      : '当前 ONNX 视图仅展示静态结构，未采集注意力权重。'}
                   </p>
                 )
               )}
@@ -666,7 +668,13 @@ export function NodeInspector({ ir, node, onSelect, onClose }: NodeInspectorProp
               </div>
               <div>
                 <dt>可训练参数</dt>
-                <dd>{node.parameters?.trainable === null ? 'ONNX 未声明' : '—'}</dd>
+                <dd>
+                  {ir.format === 'architecture'
+                    ? '配置推导不声明'
+                    : node.parameters?.trainable === null
+                      ? 'ONNX 未声明'
+                      : '—'}
+                </dd>
               </div>
             </dl>
 
@@ -759,8 +767,9 @@ export function NodeInspector({ ir, node, onSelect, onClose }: NodeInspectorProp
               <div className="detail-placeholder">
                 <strong>暂无源码映射</strong>
                 <p>
-                  ONNX 文件没有 Python 源码位置。ONNX 模型保留节点 ID 与算子属性；PyTorch
-                  模型可在这里查看对应 forward 调用行。
+                  {ir.format === 'architecture'
+                    ? '配置推导图来自 config.json 的字段映射，没有执行或下载建模源码。节点字段可在「概览」的算子属性中查看。'
+                    : 'ONNX 文件没有 Python 源码位置。ONNX 模型保留节点 ID 与算子属性；PyTorch 模型可在这里查看对应 forward 调用行。'}
                 </p>
                 <code>node.id = {node.id}</code>
                 <code>node.op_type = {node.op_type}</code>

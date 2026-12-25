@@ -271,10 +271,15 @@ export function AnalysisPanel({ ir, onOpenTrace }: AnalysisPanelProps) {
             </>
           ) : (
             <>
-              <strong>ONNX 模型暂无真实前向 Trace。</strong>
+              <strong>
+                {ir.format === 'architecture'
+                  ? '配置推导图暂无真实前向 Trace。'
+                  : 'ONNX 模型暂无真实前向 Trace。'}
+              </strong>
               <p>
-                参数统计仍来自 Model IR；FLOPs、激活值、Embedding 与 Attention 热力图当前 仅支持
-                PyTorch Forward Hooks。请在模型库导入 PyTorch 模型后运行 Trace。
+                {ir.format === 'architecture'
+                  ? '当前图来自 config.json 与可选索引，参数为估算值。没有下载权重，不能采集 FLOPs、激活值、Embedding 或 Attention 热力图；请导入可执行的 PyTorch 模型运行 Trace。'
+                  : '参数统计仍来自 Model IR；FLOPs、激活值、Embedding 与 Attention 热力图当前 仅支持 PyTorch Forward Hooks。请在模型库导入 PyTorch 模型后运行 Trace。'}
               </p>
             </>
           )}

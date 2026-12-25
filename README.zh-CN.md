@@ -39,6 +39,18 @@ uv sync --locked
 > [!IMPORTANT]
 > 仅导入可信模型。PyTorch 模型会在子进程中执行 Python 代码，子进程不提供安全沙箱。请在本机运行，避免将服务开放到公网。上传文件与执行记录默认保存在 `backend/data`。
 
+## 不下载权重，先看大模型架构
+
+模型库的 **Hub 架构** 标签页支持 Hugging Face / ModelScope 模型链接或 `owner/model` repo id。
+ModelView 只读取 `config.json` 与可选的 safetensors 索引，生成明确标记为「配置推导 · 未加载权重」
+的逻辑模块图，展示层数、隐藏维度、注意力头、MoE 专家数、参数估算与权重文件大小。没有下载或
+执行建模代码，也不会启用真实 forward Trace。
+
+可以直接试用 `https://www.modelscope.cn/models/deepseek-ai/DeepSeek-V4.1-Flash-1214`。
+完整说明见 [Hub 配置推导文档](docs/hub-architecture-import.md)。
+
+![DeepSeek-V4.1-Flash-1214 配置推导架构](docs/hub-architecture-import.png)
+
 ## 七个内置示例，无需另行下载
 
 | 示例                   | 推荐操作                                                            |

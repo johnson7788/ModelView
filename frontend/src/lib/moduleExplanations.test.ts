@@ -56,6 +56,8 @@ const EXAMPLE_OP_TYPES = [
   'JEPAEncoder',
   'JEPAPredictorBlock',
   'unsqueeze',
+  'DecoderStack',
+  'RMSNorm',
 ];
 
 function normalized(opType: string): string {

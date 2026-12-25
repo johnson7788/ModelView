@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 
 import { ModelCard } from '../components/ModelCard';
+import { ArchitectureHubPanel } from '../components/ArchitectureHubPanel';
 import { ExampleShelf } from '../components/ExampleShelf';
 import { PyTorchUploadPanel } from '../components/PyTorchUploadPanel';
 import { UploadPanel, type UploadState } from '../components/UploadPanel';
@@ -42,7 +43,7 @@ export function ModelLibraryPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [busyModelId, setBusyModelId] = useState<string | null>(null);
   const [uploadState, setUploadState] = useState<UploadState>({ phase: 'idle' });
-  const [importMode, setImportMode] = useState<'onnx' | 'pytorch'>('onnx');
+  const [importMode, setImportMode] = useState<'onnx' | 'pytorch' | 'architecture'>('onnx');
 
   const refreshModels = useCallback(async () => {
     try {
@@ -211,7 +212,7 @@ export function ModelLibraryPage() {
           </h1>
           <p>
             导入 ONNX 或 PyTorch 模型，在霓虹结构工作台中查看层级、张量、参数和算子连接；
-            也可以从下方内置示例一键开始。
+            也可以从下方内置示例一键开始，或从 Hugging Face / ModelScope 仅凭配置查看大模型架构。
           </p>
         </div>
         <div className="nv-hero-stats" aria-label="模型库统计">
@@ -356,8 +357,23 @@ export function ModelLibraryPage() {
             >
               PyTorch / Safetensors
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={importMode === 'architecture'}
+              className={importMode === 'architecture' ? 'is-active' : ''}
+              title="只读取 config.json 和可选索引，不下载权重"
+              onClick={() => {
+                setImportMode('architecture');
+                setUploadState({ phase: 'idle' });
+              }}
+            >
+              Hub 架构
+            </button>
           </div>
-          {importMode === 'onnx' ? (
+          {importMode === 'architecture' ? (
+            <ArchitectureHubPanel />
+          ) : importMode === 'onnx' ? (
             <UploadPanel state={displayedUploadState} onUpload={handleUpload} />
           ) : (
             <PyTorchUploadPanel state={displayedUploadState} onUpload={handlePytorchUpload} />

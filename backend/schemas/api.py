@@ -16,7 +16,7 @@ class ParseError(BaseModel):
 
 
 class ModelArtifact(BaseModel):
-    role: Literal["model", "code", "config", "weights"]
+    role: Literal["model", "code", "config", "weights", "index"]
     filename: str
     size: int
 
@@ -35,6 +35,11 @@ class ModelRecord(BaseModel):
     parse_error: ParseError | None = None
     summary: ModelSummary | None = None
     artifacts: list[ModelArtifact] = Field(default_factory=list)
+
+
+class ArchitectureImportRequest(BaseModel):
+    reference: str = Field(min_length=3, max_length=500)
+    provider: Literal["auto", "huggingface", "modelscope"] = "auto"
 
 
 class ModelListResponse(BaseModel):

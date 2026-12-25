@@ -6,6 +6,7 @@ import type { ModelIR } from '../types/model';
 
 export function ModelStatsPanel({ ir }: { ir: ModelIR }) {
   const slices = useMemo(() => parameterDistribution(ir), [ir]);
+  const derived = ir.format === 'architecture';
   const total = slices.reduce((sum, slice) => sum + slice.count, 0);
   const cumulative = slices.map((_, index) =>
     slices.slice(0, index + 1).reduce((sum, slice) => sum + slice.percent, 0),
@@ -22,6 +23,11 @@ export function ModelStatsPanel({ ir }: { ir: ModelIR }) {
   return (
     <section className="nv-panel stats-panel" aria-labelledby="stats-panel-title">
       <h2 id="stats-panel-title">模型统计</h2>
+      {derived && (
+        <span className="stats-derived-note" title="由 config.json 字段估算，未读取权重张量">
+          配置估算
+        </span>
+      )}
       <div className="stats-tabs" role="tablist" aria-label="模型统计视图">
         <button type="button" role="tab" aria-selected="true" className="is-active">
           参数分布
@@ -51,11 +57,11 @@ export function ModelStatsPanel({ ir }: { ir: ModelIR }) {
           className="stats-donut"
           style={{ background }}
           role="img"
-          aria-label={`参数分布，共 ${formatInteger(total)} 个参数`}
+          aria-label={`${derived ? '估算' : ''}参数分布，共 ${formatInteger(total)} 个参数`}
         >
           <div className="stats-donut__hole">
             <strong title={formatInteger(total)}>{formatCompactNumber(total)}</strong>
-            <span>参数</span>
+            <span>{derived ? '估算参数' : '参数'}</span>
           </div>
         </div>
         <ul className="stats-legend">

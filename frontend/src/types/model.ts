@@ -69,7 +69,65 @@ export interface ModelIRMetadata {
   producer?: string | null;
   warnings?: Array<{ code: string; message: string; node_id?: string }>;
   module_inference?: string;
+  architecture_source?: string;
+  weights_loaded?: boolean;
+  architecture_import?: ArchitectureImportInfo;
   [key: string]: unknown;
+}
+
+export interface ArchitectureParameterEstimate {
+  total: number;
+  active: number;
+  breakdown: Record<string, number>;
+  dense_layers?: number;
+  moe_layers?: number;
+}
+
+export interface ArchitectureImportInfo {
+  source_kind: 'config_derived';
+  provider: 'huggingface' | 'modelscope';
+  repo_id: string;
+  revision: string;
+  source_url: string;
+  resolved_endpoint: string;
+  config_url: string;
+  family: string;
+  architectures: string[];
+  model_type: string;
+  layer_count: number;
+  hidden_size: number;
+  attention_heads: number;
+  kv_heads: number;
+  head_dim: number;
+  vocab_size: number;
+  intermediate_size: number | null;
+  moe_intermediate_size: number | null;
+  expert_count: number | null;
+  active_experts: number | null;
+  shared_experts: number | null;
+  attention_type: string;
+  vision: {
+    layer_count: number;
+    hidden_size: number;
+    attention_heads: number;
+    intermediate_size: number;
+    patch_size: number;
+    downsample_ratio: number;
+  } | null;
+  quantization: Record<string, string> | null;
+  features: string[];
+  parameter_estimate: ArchitectureParameterEstimate;
+  weights: { file_count: number | null; bytes: number | null; downloaded: boolean };
+  index: {
+    filename: string;
+    bytes: number;
+    tensor_count: number;
+    shard_count: number;
+    total_size: number | null;
+  } | null;
+  downloaded_files: string[];
+  code_candidates: string[];
+  notes: string[];
 }
 
 export interface ModelIR {
@@ -96,7 +154,7 @@ export interface ParseError {
   message: string;
 }
 
-export type ModelArtifactRole = 'model' | 'code' | 'config' | 'weights';
+export type ModelArtifactRole = 'model' | 'code' | 'config' | 'weights' | 'index';
 
 export interface ModelArtifact {
   role: ModelArtifactRole;

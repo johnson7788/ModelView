@@ -94,6 +94,17 @@ export async function uploadPytorchModel(
   return request<ModelRecord>('/api/models/pytorch', { method: 'POST', body });
 }
 
+export function importHubArchitecture(
+  reference: string,
+  provider: 'auto' | 'huggingface' | 'modelscope' = 'auto',
+): Promise<ModelRecord> {
+  return request<ModelRecord>('/api/architecture/import', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reference, provider }),
+  });
+}
+
 export function getModelSource(modelId: string): Promise<{ files: SourceFile[] }> {
   return request<{ files: SourceFile[] }>(`/api/models/${encodeURIComponent(modelId)}/source`);
 }

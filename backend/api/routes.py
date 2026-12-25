@@ -6,6 +6,7 @@ from fastapi import APIRouter, BackgroundTasks, File, Form, Request, Response, U
 from starlette.concurrency import run_in_threadpool
 
 from backend.schemas.api import (
+    ArchitectureImportRequest,
     ExampleListResponse,
     HealthResponse,
     ModelListResponse,
@@ -57,6 +58,13 @@ async def upload_pytorch_model(
     return await _service(request).save_pytorch_upload(code, config, weights, name, version)
 
 
+@router.post("/architecture/import", response_model=ModelRecord)
+async def import_architecture_from_hub(
+    request: Request, payload: ArchitectureImportRequest
+) -> ModelRecord:
+    return await run_in_threadpool(_service(request).import_hub_architecture, payload)
+
+
 @router.get("/examples", response_model=ExampleListResponse)
 async def list_examples(request: Request) -> ExampleListResponse:
     items = _service(request).list_examples()
@@ -79,6 +87,8 @@ async def parse_model(
 ) -> ModelRecord:
     service = _service(request)
     record = service.get_model_or_404(model_id)
+    if record.format == "architecture" and record.parse_status == "parsed":
+        return record
     if record.parse_status == "parsing":
         return record
     record = service.mark_parsing(model_id)

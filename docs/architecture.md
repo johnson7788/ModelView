@@ -122,7 +122,7 @@ POST /api/models/{id}/parse（202） ──► 后台任务 ModelService.parse_m
 - `ModelService` 使用 SQLite 维护 `uploaded → parsing → parsed | failed`。
   后台任务失败时写稳定的 `ParseError{code,message}`，前端展示并允许 `POST /parse` 重试。
 - ONNX 在 `backend.parsers.runner.parse_onnx_isolated` 启动的**新 Python 子进程**中解析：
-  干净的最小环境变量、30 秒默认超时、20,000 节点上限、独立结果文件。
+  干净的最小环境变量、6 分钟默认超时、20,000 节点上限、独立结果文件。
   worker 崩溃/超时/无效 ONNX 会变成结构化错误，不会拖垮 API 进程。
 - 上传先写临时文件再原子改名；删除先删记录再删模型目录；解析结果先写临时文件再 `os.replace`。
 - PyTorch 代码由 `backend.parsers.pytorch_runner.parse_pytorch_isolated` 在新的
@@ -243,6 +243,17 @@ Embedding 向量、报告摘要与下载按钮。`docs/analysis-panel.png` 是 4
 `context_pixels`、`target_pixels`、`actions`，返回预测潜表示与目标潜表示两个
 `[2, 4, 16]` 输出；22 个算子、4 个模块、26 条边、3,776 个参数。它是合成观测上的
 教学结构，不是预训练的世界模型权重。
+
+### 4.4 Hub 配置推导（Hugging Face / ModelScope）
+
+`backend/hub_architecture.py` 与 `POST /api/architecture/import` 允许不下载权重地查看
+Hugging Face / ModelScope 大模型结构。下载器只允许固定站点与 `owner/model` 正则，读取
+`config.json` 和可选 `model.safetensors.index.json`，限额/超时由 `Settings.hub_*` 控制。
+它从 nested `text_config` / `vision_config` 提取层数、hidden、attention、MoE、vision tower，
+生成带 `format="architecture"`、`framework=<provider>`、`metadata.architecture_source="config_derived"`
+的 Model IR，并在 `metadata.architecture_import` 保存来源、配置数字、参数估算、权重分片统计
+与“未加载权重”标记。模型卡、工作区来源横幅、侧栏与动态演示页签均据此区分配置推导图与真实
+权重解析图。详细设计与边界见 [hub-architecture-import.md](hub-architecture-import.md)。
 
 ## 5. 前端可见图算法
 

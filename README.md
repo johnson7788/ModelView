@@ -39,6 +39,19 @@ Open the library URL printed by the script (usually http://127.0.0.1:5173/librar
 > [!IMPORTANT]
 > Only load trusted models. PyTorch imports run Python in a subprocess, which is not a security sandbox. Keep the service local. Uploads and traces default to `backend/data`.
 
+## Explore huge models without downloading weights
+
+Open the library's **Hub 架构** tab and paste a Hugging Face or ModelScope model URL (or an
+`owner/model` id). ModelView reads only `config.json` and, when available, the safetensors index
+to build a labeled **config-derived** architecture: layer count, hidden size, attention heads,
+MoE experts, parameter estimate and checkpoint size. It marks the graph as **CONFIG · no weights**
+and disables real Trace — no settings, model code, or weights are downloaded or executed.
+
+Try `https://www.modelscope.cn/models/deepseek-ai/DeepSeek-V4.1-Flash-1214`. See
+[how it works](docs/hub-architecture-import.md).
+
+![DeepSeek-V4.1-Flash-1214 config-derived architecture](docs/hub-architecture-import.png)
+
 ## Seven examples, no downloads after setup
 
 | Example               | Try this                                                                                |

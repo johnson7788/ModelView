@@ -20,12 +20,17 @@ function orderOfNode(
   } else if (node.kind === 'io') {
     order = node.io_role === 'input' ? -1 : 1_000_000_000;
   } else {
-    order = Math.min(
-      ...node.children.map((id) => {
+    const childOrders = node.children
+      .map((id) => {
         const child = byId.get(id);
         return child ? orderOfNode(child, byId, memo) : 1_000_000;
-      }),
-    );
+      })
+      .filter(Number.isFinite);
+    order = childOrders.length
+      ? Math.min(...childOrders)
+      : typeof node.metadata.order_index === 'number'
+        ? node.metadata.order_index
+        : 1_000_000;
   }
   memo.set(node.id, order);
   return order;

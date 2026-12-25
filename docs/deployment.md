@@ -64,7 +64,7 @@ pnpm preview --host 127.0.0.1 --port 4173
 
 ```bash
 export MODELVIEW_DATA_DIR=/srv/modelview/data
-export MODELVIEW_PARSE_TIMEOUT_SECONDS=30
+export MODELVIEW_PARSE_TIMEOUT_SECONDS=360
 .venv/bin/python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
 ```
 
@@ -104,9 +104,13 @@ server {
 | 变量                              | 默认                    | 说明                                                  |
 | --------------------------------- | ----------------------- | ----------------------------------------------------- |
 | `MODELVIEW_DATA_DIR`              | `backend/data`          | 元数据、模型 artifacts、IR、Trace 的根目录            |
-| `MODELVIEW_MAX_UPLOAD_BYTES`      | 134217728               | 单模型上传上限（字节）                                |
-| `MODELVIEW_PARSE_TIMEOUT_SECONDS` | 30                      | 解析 / Trace 子进程超时（秒）                         |
+| `MODELVIEW_MAX_UPLOAD_BYTES`      | 1073741824              | 单模型上传文件合计上限（1 GiB）                                |
+| `MODELVIEW_PARSE_TIMEOUT_SECONDS` | 360                     | 解析 / Trace 子进程超时（秒）                         |
 | `MODELVIEW_LOG_LEVEL`             | INFO                    | 后端日志级别                                          |
+| `MODELVIEW_HUB_TIMEOUT_SECONDS` | 20 | Hub 仅架构导入的 HTTP 超时（秒） |
+| `MODELVIEW_HUB_MAX_METADATA_BYTES` | 33554432 | config / index 元数据读取上限 |
+| `MODELVIEW_HUB_HF_ENDPOINTS` | huggingface.co,hf-mirror.com | Hugging Face 端点（失败自动尝试下一个） |
+| `MODELVIEW_HUB_MODELSCOPE_ENDPOINT` | https://www.modelscope.cn | ModelScope 端点 |
 | `VITE_API_BASE`                   | 空                      | 构建时 API 基础 URL；空则同源 `/api`                  |
 | `MODELVIEW_BACKEND_URL`           | `http://127.0.0.1:8000` | Vite dev/preview 的 `/api` 代理目标（启动前端时读取） |
 

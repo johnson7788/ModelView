@@ -93,7 +93,7 @@ class ModelIR(BaseModel):
     schema_version: str = "0.1"
     model_id: str
     name: str
-    framework: Literal["onnx", "pytorch"] = "onnx"
+    framework: Literal["onnx", "pytorch", "huggingface", "modelscope"] = "onnx"
     format: str = "onnx"
     version: str
     nodes: list[ModelNode]

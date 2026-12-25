@@ -29,6 +29,7 @@ const STATUS_COPY = {
 export function ModelCard({ record, index, busy, onParse, onDelete }: ModelCardProps) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const summary = record.summary;
+  const isDerivedArchitecture = record.format === 'architecture';
   const isParsing = record.parse_status === 'parsing';
   const isParsed = record.parse_status === 'parsed';
   const isFailed = record.parse_status === 'failed';
@@ -36,10 +37,17 @@ export function ModelCard({ record, index, busy, onParse, onDelete }: ModelCardP
   return (
     <article className={`model-card model-card--${record.parse_status}`}>
       <header className="model-card__top">
-        <span className={`nv-status nv-status--${record.parse_status}`}>
-          <i />
-          {STATUS_COPY[record.parse_status]}
-        </span>
+        <div className="model-card__statuses">
+          <span className={`nv-status nv-status--${record.parse_status}`}>
+            <i />
+            {isDerivedArchitecture && isParsed ? '配置已推导' : STATUS_COPY[record.parse_status]}
+          </span>
+          {isDerivedArchitecture && (
+            <span className="nv-derived-badge" title="由 config.json 推导，未加载权重">
+              CONFIG · 无权重
+            </span>
+          )}
+        </div>
         <span className="model-card__index">MODEL / {String(index + 1).padStart(2, '0')}</span>
       </header>
 
@@ -48,7 +56,7 @@ export function ModelCard({ record, index, busy, onParse, onDelete }: ModelCardP
           <h3>{record.name}</h3>
           <div className="model-card__subline">
             <span className="version-chip">{record.version}</span>
-            <span>{record.format.toUpperCase()}</span>
+            <span>{isDerivedArchitecture ? 'CONFIG → GRAPH' : record.format.toUpperCase()}</span>
             <span>{formatBytes(record.file_size)}</span>
           </div>
         </div>
@@ -65,7 +73,7 @@ export function ModelCard({ record, index, busy, onParse, onDelete }: ModelCardP
 
       <div className="model-card__metrics">
         <div>
-          <span>算子</span>
+          <span>{isDerivedArchitecture ? '逻辑节点' : '算子'}</span>
           <strong>{summary ? formatInteger(summary.node_count) : '—'}</strong>
         </div>
         <div>
@@ -73,7 +81,7 @@ export function ModelCard({ record, index, busy, onParse, onDelete }: ModelCardP
           <strong>{summary ? formatInteger(summary.module_count) : '—'}</strong>
         </div>
         <div>
-          <span>参数</span>
+          <span>{isDerivedArchitecture ? '参数估算' : '参数'}</span>
           <strong title={summary ? `${formatInteger(summary.total_parameters)} 个` : undefined}>
             {summary ? formatCompactNumber(summary.total_parameters) : '—'}
           </strong>
@@ -102,7 +110,7 @@ export function ModelCard({ record, index, busy, onParse, onDelete }: ModelCardP
             to={`/models/${record.id}`}
             className="nv-button nv-button--primary nv-button--small"
           >
-            打开结构 <ArrowUpRight size={15} />
+            {isDerivedArchitecture ? '打开架构' : '打开结构'} <ArrowUpRight size={15} />
           </Link>
         )}
         {(isFailed || record.parse_status === 'uploaded') && (

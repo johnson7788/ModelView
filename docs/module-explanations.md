@@ -5,7 +5,7 @@
 是随项目内置、可离线维护的确定性文本，不是 LLM 自动生成。
 
 当前词典：[frontend/src/config/moduleExplanations.json](../frontend/src/config/moduleExplanations.json)，
-共 50 条词条，覆盖七个内置示例中出现的全部算子与模块类型，并包含 BatchNorm、Sigmoid、
+共 52 条词条，覆盖七个内置示例和配置推导图中出现的算子与模块类型，并包含 BatchNorm、Sigmoid、
 Tanh、Reshape、Cast、Concat 等常用类型。
 
 ![点击 Softmax 节点后的节点解释](module-explanation.png)
