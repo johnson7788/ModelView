@@ -12,6 +12,18 @@ ModelView Studio 面向本机 / 内网评测环境；**不要把它当作面向�
 
 ## 2. 本地开发
 
+一键启动（推荐本地开发）：
+
+```bash
+./start.sh
+```
+
+它同时启动后端 `127.0.0.1:8000` 与前端 `127.0.0.1:5173`，打印访问地址，按 Ctrl+C 同时停止。
+5173 被占用时会自动改用 5174–5180 的首个空闲端口；也可用
+`MODELVIEW_FRONTEND_PORT=5175 ./start.sh` 指定前端端口。
+
+也可以分两个终端手动启动：
+
 ```bash
 # 仓库根目录
 uv sync
@@ -83,13 +95,13 @@ server {
 
 可配置环境变量（与 README 一致）：
 
-| 变量 | 默认 | 说明 |
-| --- | --- | --- |
-| `MODELVIEW_DATA_DIR` | `backend/data` | 元数据、模型 artifacts、IR、Trace 的根目录 |
-| `MODELVIEW_MAX_UPLOAD_BYTES` | 134217728 | 单模型上传上限（字节） |
-| `MODELVIEW_PARSE_TIMEOUT_SECONDS` | 30 | 解析 / Trace 子进程超时（秒） |
-| `MODELVIEW_LOG_LEVEL` | INFO | 后端日志级别 |
-| `VITE_API_BASE` | 空 | 构建时 API 基础 URL；空则同源 `/api` |
+| 变量                              | 默认           | 说明                                       |
+| --------------------------------- | -------------- | ------------------------------------------ |
+| `MODELVIEW_DATA_DIR`              | `backend/data` | 元数据、模型 artifacts、IR、Trace 的根目录 |
+| `MODELVIEW_MAX_UPLOAD_BYTES`      | 134217728      | 单模型上传上限（字节）                     |
+| `MODELVIEW_PARSE_TIMEOUT_SECONDS` | 30             | 解析 / Trace 子进程超时（秒）              |
+| `MODELVIEW_LOG_LEVEL`             | INFO           | 后端日志级别                               |
+| `VITE_API_BASE`                   | 空             | 构建时 API 基础 URL；空则同源 `/api`       |
 
 ## 5. 干净数据目录上的完整验收
 
@@ -117,15 +129,15 @@ done
 
 顺序说明：
 
-| 脚本 | 覆盖路径 |
-| --- | --- |
-| `smoke.cjs` | ONNX 上传 → 解析 → 3D/2D 探索 → 搜索/展开 → 删除与失败重试 |
-| `pytorch.cjs` | PyTorch 代码 / 配置 / 权重导入 → 源码映射 → 版本切换 → 3D 交互 |
-| `three.cjs` | Three.js 显隐、外观、选择、双击展开、2D ↔ 3D、相机操作 |
-| `architectures.cjs` | MoE 与多模态两个架构样例的 UI 导入与 3D 渲染 |
-| `trace.cjs` | 真实 Forward Hooks Trace → GSAP 播放 → 刷新后离线回放 |
-| `analysis.cjs` | 参数核对 / Shape / 激活 / Embedding / Attention 热力图 / 报告下载 |
-| `compare.cjs` | 同模型 v1/v2 对比、2D/3D 差异、SVG/PNG/JSON 导出、工作区恢复 |
+| 脚本                | 覆盖路径                                                          |
+| ------------------- | ----------------------------------------------------------------- |
+| `smoke.cjs`         | ONNX 上传 → 解析 → 3D/2D 探索 → 搜索/展开 → 删除与失败重试        |
+| `pytorch.cjs`       | PyTorch 代码 / 配置 / 权重导入 → 源码映射 → 版本切换 → 3D 交互    |
+| `three.cjs`         | Three.js 显隐、外观、选择、双击展开、2D ↔ 3D、相机操作            |
+| `architectures.cjs` | MoE 与多模态两个架构样例的 UI 导入与 3D 渲染                      |
+| `trace.cjs`         | 真实 Forward Hooks Trace → GSAP 播放 → 刷新后离线回放             |
+| `analysis.cjs`      | 参数核对 / Shape / 激活 / Embedding / Attention 热力图 / 报告下载 |
+| `compare.cjs`       | 同模型 v1/v2 对比、2D/3D 差异、SVG/PNG/JSON 导出、工作区恢复      |
 
 `compare.cjs` 上传的是仓库自带的
 `examples/pytorch_demo` 与 `examples/compare_demo_v2`，所以不需要额外训练数据。

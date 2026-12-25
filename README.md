@@ -88,6 +88,16 @@
 
 要求：Python ≥ 3.11、[uv](https://docs.astral.sh/uv/)、Node.js ≥ 22.12（Vitest 5 的要求）、pnpm 12。
 
+### 一键启动（推荐本地开发）
+
+```bash
+./start.sh
+```
+
+脚本会同时启动后端（`:8000`）和 Vite 前端（`:5173`），就绪后打印页面、健康检查与 API 文档地址；
+按 **Ctrl+C** 会一起停止前后端。如果 5173 已被其他程序占用，会自动使用 5174–5180 的首个空闲端口
+并打印实际地址；也可以指定 `MODELVIEW_FRONTEND_PORT=5175 ./start.sh`。
+
 ### 1. 启动后端
 
 ```bash
@@ -308,20 +318,20 @@ Transformer，包含 36 个 ONNX 算子、45 条边、6 个推断模块（其中
 
 ## API 一览
 
-| 方法 | 路径 | 作用 |
-| --- | --- | --- |
-| `GET` | `/api/health` | 健康检查 |
-| `GET` | `/api/models` | 模型记录列表 |
-| `POST` | `/api/models` | `multipart/form-data` 上传 `.onnx`（`file`、可选 `name`、`version`） |
-| `POST` | `/api/models/pytorch` | 上传 `code`（`.py`，必需）+ 可选 `config`（`.json`）与 `weights`（`.safetensors` / weights-only `.pt`） |
-| `GET` | `/api/models/{id}` | 单条记录与解析状态 |
-| `POST` | `/api/models/{id}/parse` | 排队解析（`202`，后台执行） |
-| `GET` | `/api/models/{id}/ir` | 获取 Model IR；未就绪/失败时返回 `409` 和稳定错误码 |
-| `GET` | `/api/models/{id}/source` | 读取上传的 `model.py` 源码；ONNX 返回 404 `SOURCE_NOT_AVAILABLE` |
-| `POST` | `/api/models/{id}/trace` | 隔离执行一次 PyTorch inference 前向，保存并返回 `TraceRun` |
-| `GET` | `/api/models/{id}/traces` | 已保存 Trace 的摘要列表 |
-| `GET` | `/api/models/{id}/traces/{trace_id}` | 读取已保存 Trace，用于离线回放 |
-| `DELETE` | `/api/models/{id}` | 删除记录、模型文件与 IR 缓存 |
+| 方法     | 路径                                 | 作用                                                                                                    |
+| -------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| `GET`    | `/api/health`                        | 健康检查                                                                                                |
+| `GET`    | `/api/models`                        | 模型记录列表                                                                                            |
+| `POST`   | `/api/models`                        | `multipart/form-data` 上传 `.onnx`（`file`、可选 `name`、`version`）                                    |
+| `POST`   | `/api/models/pytorch`                | 上传 `code`（`.py`，必需）+ 可选 `config`（`.json`）与 `weights`（`.safetensors` / weights-only `.pt`） |
+| `GET`    | `/api/models/{id}`                   | 单条记录与解析状态                                                                                      |
+| `POST`   | `/api/models/{id}/parse`             | 排队解析（`202`，后台执行）                                                                             |
+| `GET`    | `/api/models/{id}/ir`                | 获取 Model IR；未就绪/失败时返回 `409` 和稳定错误码                                                     |
+| `GET`    | `/api/models/{id}/source`            | 读取上传的 `model.py` 源码；ONNX 返回 404 `SOURCE_NOT_AVAILABLE`                                        |
+| `POST`   | `/api/models/{id}/trace`             | 隔离执行一次 PyTorch inference 前向，保存并返回 `TraceRun`                                              |
+| `GET`    | `/api/models/{id}/traces`            | 已保存 Trace 的摘要列表                                                                                 |
+| `GET`    | `/api/models/{id}/traces/{trace_id}` | 读取已保存 Trace，用于离线回放                                                                          |
+| `DELETE` | `/api/models/{id}`                   | 删除记录、模型文件与 IR 缓存                                                                            |
 
 错误统一为 `{"error": {"code": "...", "message": "..."}, "request_id": "..."}`；
 响应带 `X-Request-ID`，服务日志用同一 request id 与 `model_id` 定位任务。
@@ -365,13 +375,13 @@ node tests/e2e/compare.cjs
 
 ## 配置
 
-| 变量 | 默认值 | 说明 |
-| --- | --- | --- |
-| `MODELVIEW_DATA_DIR` | `backend/data` | SQLite、模型文件与 IR 的存储目录 |
-| `MODELVIEW_MAX_UPLOAD_BYTES` | `134217728`（128 MB） | 单个模型（ONNX 文件或 PyTorch 代码+配置+权重）的总上传上限 |
-| `MODELVIEW_PARSE_TIMEOUT_SECONDS` | `30` | 解析子进程超时时间（秒） |
-| `MODELVIEW_LOG_LEVEL` | `INFO` | 后端日志级别 |
-| `VITE_API_BASE` | 空（使用同源 `/api`） | 前后端分开部署时的 API 基础 URL |
+| 变量                              | 默认值                | 说明                                                       |
+| --------------------------------- | --------------------- | ---------------------------------------------------------- |
+| `MODELVIEW_DATA_DIR`              | `backend/data`        | SQLite、模型文件与 IR 的存储目录                           |
+| `MODELVIEW_MAX_UPLOAD_BYTES`      | `134217728`（128 MB） | 单个模型（ONNX 文件或 PyTorch 代码+配置+权重）的总上传上限 |
+| `MODELVIEW_PARSE_TIMEOUT_SECONDS` | `30`                  | 解析子进程超时时间（秒）                                   |
+| `MODELVIEW_LOG_LEVEL`             | `INFO`                | 后端日志级别                                               |
+| `VITE_API_BASE`                   | 空（使用同源 `/api`） | 前后端分开部署时的 API 基础 URL                            |
 
 ## 设计与边界
 
