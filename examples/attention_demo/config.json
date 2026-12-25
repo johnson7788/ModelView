@@ -1,0 +1,5 @@
+{
+  "vocab_size": 32,
+  "dim": 16,
+  "num_heads": 4
+}

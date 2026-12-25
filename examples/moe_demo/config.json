@@ -1,0 +1,7 @@
+{
+  "vocab_size": 32,
+  "d_model": 16,
+  "num_experts": 4,
+  "top_k": 2,
+  "expert_hidden_dim": 32
+}

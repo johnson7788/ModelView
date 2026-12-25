@@ -1,0 +1,7 @@
+{
+  "vocab_size": 48,
+  "dim": 16,
+  "num_classes": 4,
+  "patch_size": 4,
+  "image_size": 8
+}

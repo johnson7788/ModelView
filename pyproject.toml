@@ -1,0 +1,30 @@
+[project]
+name = "modelview-studio"
+version = "0.1.0"
+description = "AI 模型结构可视化与交互分析平台"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.115,<1",
+  "uvicorn[standard]>=0.30,<1",
+  "python-multipart>=0.0.9,<1",
+  "pydantic>=2.7,<3",
+  "onnx>=1.17,<2",
+  "onnxruntime>=1.20,<2",
+  "numpy>=2,<3",
+  "torch>=2.2,<3",
+  "safetensors>=0.5,<1",
+]
+
+[dependency-groups]
+dev = [
+  "pytest>=8,<9",
+  "httpx>=0.27,<1",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-q"
