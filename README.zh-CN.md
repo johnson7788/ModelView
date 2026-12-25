@@ -41,7 +41,7 @@ uv sync --locked
 
 ## 不下载权重，先看大模型架构
 
-模型库的 **Hub 架构** 标签页支持 Hugging Face / ModelScope 模型链接或 `owner/model` repo id。
+模型库的 **ModelScope 或 Hugging Face 导入** 标签页支持模型链接或 `owner/model` repo id。
 ModelView 只读取 `config.json` 与可选的 safetensors 索引，生成明确标记为「配置推导 · 未加载权重」
 的逻辑模块图，展示层数、隐藏维度、注意力头、MoE 专家数、参数估算与权重文件大小。没有下载或
 执行建模代码，也不会启用真实 forward Trace。

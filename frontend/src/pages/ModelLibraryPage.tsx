@@ -5,6 +5,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { ModelCard } from '../components/ModelCard';
 import { ArchitectureHubPanel } from '../components/ArchitectureHubPanel';
 import { ExampleShelf } from '../components/ExampleShelf';
+import { LibrarySection } from '../components/LibrarySection';
 import { PyTorchUploadPanel } from '../components/PyTorchUploadPanel';
 import { UploadPanel, type UploadState } from '../components/UploadPanel';
 import {
@@ -44,14 +45,22 @@ export function ModelLibraryPage() {
   const [busyModelId, setBusyModelId] = useState<string | null>(null);
   const [uploadState, setUploadState] = useState<UploadState>({ phase: 'idle' });
   const [importMode, setImportMode] = useState<'onnx' | 'pytorch' | 'architecture'>('onnx');
+  const [importOpen, setImportOpen] = useState(true);
+  const [examplesOpen, setExamplesOpen] = useState(false);
+  const [modelsOpen, setModelsOpen] = useState(true);
   const uploadColumnRef = useRef<HTMLDivElement>(null);
 
-  function openHubImport() {
-    setImportMode('architecture');
+  function openImport(mode: 'onnx' | 'pytorch' | 'architecture') {
+    setImportMode(mode);
+    setImportOpen(true);
     setUploadState({ phase: 'idle' });
     window.requestAnimationFrame(() => {
       uploadColumnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
+  }
+
+  function openHubImport() {
+    openImport('architecture');
   }
 
   const refreshModels = useCallback(async () => {
@@ -80,6 +89,12 @@ export function ModelLibraryPage() {
     }, 800);
     return () => window.clearInterval(timer);
   }, [hasParsing, refreshModels]);
+
+  useEffect(() => {
+    // A global header search navigates to /library?q=…; make sure results are visible.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (query) setModelsOpen(true);
+  }, [query]);
 
   const stats = useMemo(() => {
     const parsed = models.filter((model) => model.parse_status === 'parsed');
@@ -220,12 +235,12 @@ export function ModelLibraryPage() {
             模型探索<span>.</span>
           </h1>
           <p>
-            导入 ONNX 或 PyTorch 模型，在霓虹结构工作台中查看层级、张量、参数和算子连接；
-            也可以从下方内置示例一键开始，或从 Hugging Face / ModelScope 仅凭配置查看大模型架构。
+            导入 ONNX 或 PyTorch 模型，在霓虹结构工作台中查看层级、张量、参数和算子连接； 也可以粘贴
+            ModelScope / Hugging Face 仓库链接，仅凭配置查看大模型架构。
           </p>
           <div className="nv-library-hero__actions">
             <button type="button" className="nv-hub-cta" onClick={openHubImport}>
-              <Globe2 size={15} /> 从 Hub 导入架构
+              <Globe2 size={15} /> ModelScope 或 Hugging Face 导入
               <small>只读 config.json，不下载权重</small>
             </button>
           </div>
@@ -250,19 +265,77 @@ export function ModelLibraryPage() {
         </div>
       </header>
 
-      <ExampleShelf />
-
-      <div className="nv-library-grid">
-        <section className="nv-panel nv-collection" aria-labelledby="collection-title">
-          <div className="nv-collection__heading">
-            <div>
-              <span className="nv-kicker">
-                <i />
-                MODEL ARCHIVE
-              </span>
-              <h2 id="collection-title">{query ? `“${query}” 的搜索结果` : '已导入的模型'}</h2>
+      <div className="nv-library-stack">
+        <div className="nv-import-anchor" ref={uploadColumnRef}>
+          <LibrarySection
+            id="import"
+            kicker="MODEL IMPORT"
+            title="模型导入"
+            description="选择本地 ONNX / PyTorch 文件，或粘贴 ModelScope / Hugging Face 仓库链接生成结构图。"
+            open={importOpen}
+            onToggle={() => setImportOpen((current) => !current)}
+          >
+            <div className="nv-import-column">
+              <div className="nv-import-tabs" role="tablist" aria-label="导入格式">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={importMode === 'onnx'}
+                  className={importMode === 'onnx' ? 'is-active' : ''}
+                  onClick={() => {
+                    setImportMode('onnx');
+                    setUploadState({ phase: 'idle' });
+                  }}
+                >
+                  ONNX
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={importMode === 'pytorch'}
+                  className={importMode === 'pytorch' ? 'is-active' : ''}
+                  onClick={() => {
+                    setImportMode('pytorch');
+                    setUploadState({ phase: 'idle' });
+                  }}
+                >
+                  PyTorch / Safetensors
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={importMode === 'architecture'}
+                  className={importMode === 'architecture' ? 'is-active' : ''}
+                  title="只读取 config.json 和可选索引，不下载权重"
+                  onClick={() => {
+                    setImportMode('architecture');
+                    setUploadState({ phase: 'idle' });
+                  }}
+                >
+                  ModelScope 或 Hugging Face 导入
+                </button>
+              </div>
+              {importMode === 'architecture' ? (
+                <ArchitectureHubPanel />
+              ) : importMode === 'onnx' ? (
+                <UploadPanel state={displayedUploadState} onUpload={handleUpload} />
+              ) : (
+                <PyTorchUploadPanel state={displayedUploadState} onUpload={handlePytorchUpload} />
+              )}
             </div>
-            {query ? (
+          </LibrarySection>
+        </div>
+
+        <ExampleShelf open={examplesOpen} onToggle={() => setExamplesOpen((current) => !current)} />
+
+        <LibrarySection
+          id="collection"
+          kicker="MODEL ARCHIVE"
+          title={query ? `“${query}” 的搜索结果` : '已导入的模型'}
+          open={modelsOpen}
+          onToggle={() => setModelsOpen((current) => !current)}
+          meta={
+            query ? (
               <Link to="/library" className="nv-filter-chip">
                 <Search size={13} />
                 {filteredModels.length} 个结果
@@ -272,9 +345,9 @@ export function ModelLibraryPage() {
               <span className="nv-collection__count">
                 <strong>{String(filteredModels.length).padStart(2, '0')}</strong> MODELS
               </span>
-            )}
-          </div>
-
+            )
+          }
+        >
           {notice && (
             <div className="nv-inline-alert" role="alert">
               <span>{notice}</span>
@@ -317,16 +390,20 @@ export function ModelLibraryPage() {
                 <p>
                   {query
                     ? '换一个关键词，或清除筛选查看全部模型。'
-                    : '从上方载入一个内置示例，或在右侧导入 ONNX / PyTorch 模型。'}
+                    : '从上方导入模型或载入一个内置示例，开始探索结构。'}
                 </p>
                 {query ? (
                   <Link to="/library" className="nv-text-link">
                     查看全部模型 <ArrowUpRight size={14} />
                   </Link>
                 ) : (
-                  <a href="#upload-title" className="nv-text-link">
+                  <button
+                    type="button"
+                    className="nv-text-link nv-text-link--button"
+                    onClick={() => openImport('onnx')}
+                  >
                     导入第一个模型 <ArrowUpRight size={14} />
-                  </a>
+                  </button>
                 )}
               </div>
             </div>
@@ -344,56 +421,7 @@ export function ModelLibraryPage() {
               ))}
             </div>
           )}
-        </section>
-
-        <div className="nv-import-column" ref={uploadColumnRef}>
-          <div className="nv-import-tabs" role="tablist" aria-label="导入格式">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={importMode === 'onnx'}
-              className={importMode === 'onnx' ? 'is-active' : ''}
-              onClick={() => {
-                setImportMode('onnx');
-                setUploadState({ phase: 'idle' });
-              }}
-            >
-              ONNX
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={importMode === 'pytorch'}
-              className={importMode === 'pytorch' ? 'is-active' : ''}
-              onClick={() => {
-                setImportMode('pytorch');
-                setUploadState({ phase: 'idle' });
-              }}
-            >
-              PyTorch / Safetensors
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={importMode === 'architecture'}
-              className={importMode === 'architecture' ? 'is-active' : ''}
-              title="只读取 config.json 和可选索引，不下载权重"
-              onClick={() => {
-                setImportMode('architecture');
-                setUploadState({ phase: 'idle' });
-              }}
-            >
-              Hub 架构
-            </button>
-          </div>
-          {importMode === 'architecture' ? (
-            <ArchitectureHubPanel />
-          ) : importMode === 'onnx' ? (
-            <UploadPanel state={displayedUploadState} onUpload={handleUpload} />
-          ) : (
-            <PyTorchUploadPanel state={displayedUploadState} onUpload={handlePytorchUpload} />
-          )}
-        </div>
+        </LibrarySection>
       </div>
 
       <footer className="nv-library-footer">

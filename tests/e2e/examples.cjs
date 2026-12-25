@@ -70,6 +70,42 @@ async function main() {
     await page.goto(`${BASE_URL}/library`, { waitUntil: 'networkidle' });
     await page.waitForSelector('.nv-example-shelf');
     await page.waitForFunction(() => document.querySelectorAll('.nv-example-card').length === 7);
+    const sectionLayout = await page.locator('[data-library-section]').evaluateAll((sections) =>
+      sections.map((section) => {
+        const rect = section.getBoundingClientRect();
+        return {
+          id: section.getAttribute('data-library-section'),
+          top: rect.top,
+          width: rect.width,
+          expanded: section.querySelector('button[aria-expanded]')?.getAttribute('aria-expanded'),
+        };
+      }),
+    );
+    must(
+      JSON.stringify(sectionLayout.map((section) => section.id)) ===
+        JSON.stringify(['import', 'example-shelf', 'collection']),
+      'library sections should be ordered import → examples → models',
+    );
+    must(
+      sectionLayout.every(
+        (section) => Math.abs(section.width - sectionLayout[0].width) < 1,
+      ),
+      'library sections should share the same full width',
+    );
+    must(
+      sectionLayout[0].top < sectionLayout[1].top && sectionLayout[1].top < sectionLayout[2].top,
+      'import should sit above built-in examples and imported models',
+    );
+    must(sectionLayout[1].expanded === 'false', 'built-in examples should start collapsed');
+    await page
+      .locator('[data-library-section="example-shelf"] .nv-library-section__toggle')
+      .click();
+    must(
+      (await page
+        .locator('[data-library-section="example-shelf"] .nv-library-section__toggle')
+        .getAttribute('aria-expanded')) === 'true',
+      'built-in examples should expand from the toggle',
+    );
     const slugs = await page.locator('.nv-example-card').evaluateAll((cards) =>
       cards.map((card) => card.getAttribute('data-example-slug')),
     );
@@ -93,7 +129,7 @@ async function main() {
     must(transformerText.includes('Transformer Demo') && transformerText.includes('ONNX'), 'Transformer Example card missing');
     must(transformerText.includes('36') && transformerText.includes('40.5K'), 'example summary metrics missing');
     must(transformerText.includes('Encoder ×2'), 'example highlights missing');
-    await page.locator('.nv-example-shelf').scrollIntoViewIfNeeded();
+    await page.evaluate(() => window.scrollTo(0, 0));
     await page.waitForTimeout(250);
     await page.screenshot({ path: path.join(ROOT, 'docs/model-library-examples.png'), fullPage: true });
 
@@ -112,6 +148,9 @@ async function main() {
 
     await page.goto(`${BASE_URL}/library`, { waitUntil: 'networkidle' });
     await page.waitForFunction(() => document.querySelectorAll('.nv-example-card').length === 7);
+    await page
+      .locator('[data-library-section="example-shelf"] .nv-library-section__toggle')
+      .click();
     const transformerAgain = page.locator('.nv-example-card[data-example-slug="transformer-demo"]');
     must(
       (await transformerAgain.getByRole('button').getAttribute('aria-label')).startsWith('打开示例'),
@@ -128,6 +167,9 @@ async function main() {
 
     await page.goto(`${BASE_URL}/library`, { waitUntil: 'networkidle' });
     await page.waitForFunction(() => document.querySelectorAll('.nv-example-card').length === 7);
+    await page
+      .locator('[data-library-section="example-shelf"] .nv-library-section__toggle')
+      .click();
     const v2Card = page.locator('.nv-example-card[data-example-slug="tinytext-v2"]');
     must((await v2Card.innerText()).includes('TinyTextModel Demo'), 'v2 example missing');
     await v2Card.getByRole('button').click();
@@ -138,6 +180,9 @@ async function main() {
     must((await apiJson(`${API_URL}/api/models`)).total === 2, 'second example launch state mismatch');
     await page.goto(`${BASE_URL}/library`, { waitUntil: 'networkidle' });
     await page.waitForFunction(() => document.querySelectorAll('.nv-example-card').length === 7);
+    await page
+      .locator('[data-library-section="example-shelf"] .nv-library-section__toggle')
+      .click();
     const jepaCard = page.locator('.nv-example-card[data-example-slug="jepa-demo"]');
     const jepaText = await jepaCard.innerText();
     must(

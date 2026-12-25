@@ -1,6 +1,6 @@
 # 从 Hugging Face / ModelScope 仅导入架构
 
-模型库导入区的 **Hub 架构** 标签页可以从仓库链接或 `owner/model` repo id 生成一张
+模型库导入区的 **ModelScope 或 Hugging Face 导入** 标签页可以从仓库链接或 `owner/model` repo id 生成一张
 **配置推导的 Model IR**。适合先了解大模型的层数、隐藏维度、注意力头、MoE 专家规模和参数
 估算，不需要下载几百 GB 权重。
 
@@ -8,8 +8,8 @@
 
 ## 使用
 
-1. 打开模型库，点击首屏标题下的 **从 Hub 导入架构** 按钮（会自动滚到输入区），或滚动到右下方
-   「导入格式」→ **Hub 架构**。
+1. 打开模型库，点击首屏标题下的 **ModelScope 或 Hugging Face 导入** 按钮（会自动展开并滚到输入区），
+   或在下方的「模型导入」区块中切换到 **ModelScope 或 Hugging Face 导入** 标签。
 2. 粘贴模型页链接，例如
    `https://www.modelscope.cn/models/deepseek-ai/DeepSeek-V4.1-Flash-1214`，
    或 Hugging Face 的 `https://huggingface.co/owner/model`、`owner/model`。
@@ -18,6 +18,9 @@
 
 支持 Hugging Face 官方域名与 `hf-mirror.com` 镜像；Hugging Face 直连失败时会自动尝试
 镜像。ModelScope 链接使用与 `modelscope.cn` 相同的仓库路径。
+
+模型库从上到下依次是等宽的「模型导入」「内置示例模型」「已导入的模型」三块卡片，每块
+右上角都有「展开 / 收起」；内置示例默认收起，导入区折叠后点击首屏按钮会自动展开并定位。
 
 ## 会读取什么
 

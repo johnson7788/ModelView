@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router-dom';
 import { importExample, listExamples, parseModel, toErrorMessage } from '../lib/api';
 import { formatCompactNumber, formatInteger } from '../lib/format';
 import type { ExampleSummary } from '../types/model';
+import { LibrarySection } from './LibrarySection';
 
 function exampleActionLabel(example: ExampleSummary): string {
   if (example.imported_model_id && example.imported_parse_status === 'parsed') return '打开示例';
@@ -14,7 +15,12 @@ function exampleActionLabel(example: ExampleSummary): string {
   return '载入并查看';
 }
 
-export function ExampleShelf() {
+interface ExampleShelfProps {
+  open: boolean;
+  onToggle: () => void;
+}
+
+export function ExampleShelf({ open, onToggle }: ExampleShelfProps) {
   const navigate = useNavigate();
   const [examples, setExamples] = useState<ExampleSummary[]>([]);
   const [loading, setLoading] = useState(true);
@@ -56,21 +62,20 @@ export function ExampleShelf() {
   }
 
   return (
-    <section className="nv-panel nv-example-shelf" aria-labelledby="example-shelf-title">
-      <header className="nv-example-shelf__head">
-        <div>
-          <span className="nv-kicker">
-            <i />
-            BUILT-IN EXAMPLES
-          </span>
-          <h2 id="example-shelf-title">内置示例模型</h2>
-          <p>不用准备文件：点一下就能载入、解析并打开。示例随项目内置，可反复载入。</p>
-        </div>
+    <LibrarySection
+      id="example-shelf"
+      kicker="BUILT-IN EXAMPLES"
+      title="内置示例模型"
+      description="不用准备文件：点一下就能载入、解析并打开。示例随项目内置，可反复载入。"
+      open={open}
+      onToggle={onToggle}
+      className="nv-example-shelf"
+      meta={
         <span className="nv-example-shelf__hint">
           <Sparkles size={13} /> {examples.length || 7} 个 · 无需上传
         </span>
-      </header>
-
+      }
+    >
       {error && (
         <div className="nv-inline-alert" role="alert">
           <span>示例库暂时不可用：{error}</span>
@@ -156,6 +161,6 @@ export function ExampleShelf() {
           })}
         </div>
       )}
-    </section>
+    </LibrarySection>
   );
 }

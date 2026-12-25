@@ -41,7 +41,7 @@ Open the library URL printed by the script (usually http://127.0.0.1:5173/librar
 
 ## Explore huge models without downloading weights
 
-Open the library's **Hub 架构** tab and paste a Hugging Face or ModelScope model URL (or an
+Open the library's **ModelScope 或 Hugging Face 导入** tab and paste a model URL (or an
 `owner/model` id). ModelView reads only `config.json` and, when available, the safetensors index
 to build a labeled **config-derived** architecture: layer count, hidden size, attention heads,
 MoE experts, parameter estimate and checkpoint size. It marks the graph as **CONFIG · no weights**

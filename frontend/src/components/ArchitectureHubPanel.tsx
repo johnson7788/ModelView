@@ -49,7 +49,7 @@ export function ArchitectureHubPanel() {
             <i />
             ARCHITECTURE ONLY · CONFIG DERIVED
           </span>
-          <h2 id="architecture-hub-title">从 Hub 导入架构</h2>
+          <h2 id="architecture-hub-title">ModelScope 或 Hugging Face 导入</h2>
         </div>
         <span className="upload-panel__format">CONFIG → IR</span>
       </div>
