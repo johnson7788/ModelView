@@ -1,4 +1,10 @@
-import type { ModelIR, ModelListResponse, ModelRecord, SourceFile } from '../types/model';
+import type {
+  ExampleListResponse,
+  ModelIR,
+  ModelListResponse,
+  ModelRecord,
+  SourceFile,
+} from '../types/model';
 import type { TraceListResponse, TraceRun } from '../types/trace';
 
 const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? '';
@@ -44,6 +50,16 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export function listModels(): Promise<ModelListResponse> {
   return request<ModelListResponse>('/api/models');
+}
+
+export function listExamples(): Promise<ExampleListResponse> {
+  return request<ExampleListResponse>('/api/examples');
+}
+
+export function importExample(slug: string): Promise<ModelRecord> {
+  return request<ModelRecord>(`/api/examples/${encodeURIComponent(slug)}/import`, {
+    method: 'POST',
+  });
 }
 
 export function getModel(modelId: string): Promise<ModelRecord> {

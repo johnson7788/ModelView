@@ -125,6 +125,24 @@ export interface ModelListResponse {
   total: number;
 }
 
+export interface ExampleSummary {
+  slug: string;
+  name: string;
+  version: string;
+  format: string;
+  description: string;
+  highlights: string[];
+  summary: ModelSummary;
+  trace_supported: boolean;
+  imported_model_id: string | null;
+  imported_parse_status: ParseStatus | null;
+}
+
+export interface ExampleListResponse {
+  items: ExampleSummary[];
+  total: number;
+}
+
 export interface SourceFile {
   path: string;
   language: string;

@@ -13,12 +13,19 @@ from fastapi import UploadFile
 
 from backend.core.config import Settings
 from backend.core.errors import ApiError, ParseFailure
+from backend.example_catalog import EXAMPLE_BY_SLUG, EXAMPLE_SPECS, ExampleSpec, examples_root
 from backend.parsers.pytorch_analysis import estimate_flops
 from backend.parsers.pytorch_runner import parse_pytorch_isolated
 from backend.parsers.pytorch_trace_runner import run_pytorch_trace_isolated
 from backend.parsers.runner import parse_onnx_isolated
 from backend.repository import ModelRepository, utc_now
-from backend.schemas.api import ModelArtifact, ModelRecord, ParseError, ParseStatus
+from backend.schemas.api import (
+    ExampleSummary,
+    ModelArtifact,
+    ModelRecord,
+    ParseError,
+    ParseStatus,
+)
 from backend.schemas.model_ir import ModelIR, ModelSummary
 from backend.schemas.trace import TraceRun, TraceSummary
 
@@ -41,6 +48,108 @@ class ModelService:
 
     def list_models(self) -> list[ModelRecord]:
         return self.repository.list()
+
+    def list_examples(self) -> list[ExampleSummary]:
+        summaries: list[ExampleSummary] = []
+        for spec in EXAMPLE_SPECS:
+            existing = self.repository.get(spec.model_id)
+            summaries.append(
+                ExampleSummary(
+                    slug=spec.slug,
+                    name=spec.name,
+                    version=spec.version,
+                    format=spec.format,
+                    description=spec.description,
+                    highlights=list(spec.highlights),
+                    summary=spec.summary,
+                    trace_supported=spec.trace_supported,
+                    imported_model_id=existing.id if existing else None,
+                    imported_parse_status=existing.parse_status if existing else None,
+                )
+            )
+        return summaries
+
+    def import_example(self, slug: str) -> ModelRecord:
+        """Copy a bundled example into the data directory as a normal model.
+
+        The deterministic id makes repeated clicks idempotent: the existing
+        record is returned instead of creating duplicate archive entries.
+        """
+
+        spec = EXAMPLE_BY_SLUG.get(slug)
+        if spec is None:
+            raise ApiError(404, "EXAMPLE_NOT_FOUND", "找不到这个内置示例。")
+
+        existing = self.repository.get(spec.model_id)
+        if existing is not None:
+            return existing
+
+        example_dir = (examples_root() / spec.folder).resolve()
+        files = self._example_files(spec)
+        missing = [name for name, _, _ in files if not (example_dir / name).is_file()]
+        if missing:
+            raise ApiError(
+                500,
+                "EXAMPLE_SOURCE_MISSING",
+                f"内置示例文件不完整，缺少：{', '.join(missing)}。",
+            )
+
+        model_dir = self.settings.model_dir(spec.model_id)
+        if model_dir.exists():
+            # No record references this deterministic example directory; it is
+            # safe to rebuild it (for example after an interrupted first copy).
+            shutil.rmtree(model_dir)
+        model_dir.mkdir(parents=True, exist_ok=False)
+
+        artifacts: list[ModelArtifact] = []
+        digest = hashlib.sha256()
+        total_size = 0
+        try:
+            for source_name, target_name, role in files:
+                source_path = (example_dir / source_name).resolve()
+                if example_dir not in source_path.parents:
+                    raise ApiError(500, "EXAMPLE_SOURCE_MISSING", "内置示例路径无效。")
+                target_path = model_dir / target_name
+                shutil.copyfile(source_path, target_path)
+                size = target_path.stat().st_size
+                total_size += size
+                if total_size > self.settings.max_upload_bytes:
+                    raise ApiError(413, "FILE_TOO_LARGE", "内置示例超过上传大小上限。")
+                artifacts.append(
+                    ModelArtifact(role=role, filename=source_name, size=size)
+                )
+                with target_path.open("rb") as handle:
+                    while chunk := handle.read(1024 * 1024):
+                        digest.update(chunk)
+
+            now = utc_now()
+            record = ModelRecord(
+                id=spec.model_id,
+                name=spec.name,
+                version=spec.version,
+                format=spec.format,
+                original_filename=spec.original_filename,
+                file_size=total_size,
+                sha256=digest.hexdigest(),
+                created_at=now,
+                updated_at=now,
+                parse_status="uploaded",
+                artifacts=artifacts,
+            )
+            return self.repository.create(record)
+        except Exception:
+            shutil.rmtree(model_dir, ignore_errors=True)
+            raise
+
+    @staticmethod
+    def _example_files(spec: ExampleSpec) -> list[tuple[str, str, str]]:
+        if spec.format == "onnx":
+            return [(spec.original_filename, "model.onnx", "model")]
+        return [
+            ("model.py", "model.py", "code"),
+            ("config.json", "config.json", "config"),
+            ("weights.safetensors", "weights.safetensors", "weights"),
+        ]
 
     def get_model_or_404(self, model_id: str) -> ModelRecord:
         record = self.repository.get(model_id)

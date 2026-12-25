@@ -20,6 +20,9 @@
 
 - **模型库**：拖拽或选择 `.onnx` 文件，或切到 PyTorch 页签导入 `.py` 代码、`.json` 配置与
   `.safetensors` / weights-only `.pt` 权重；实时展示上传、解析、成功、失败状态。
+- **内置示例模型**：模型库顶部内置 6 个可一键载入的示例：Transformer Demo、TinyTextModel
+  v1 / v2、4 头 Attention、Top-2 MoE、双输入多模态。每张卡显示格式、算子 / 模块 / 参数规模
+  和亮点标签；点击后自动导入、解析并打开工作区，已载入示例直接显示「打开示例」，不会重复建档。
 - **霓虹工作台**：参考图式的顶部导航、模型库 / 模型信息 / 结构树三栏、3D 结构舞台、
   模块详情、执行流程动画与参数分布统计。
 - **Three.js 3D 结构探索**：同一份 Model IR 以「拓扑层 × 顶层模块分组」布置在三维空间；
@@ -125,7 +128,12 @@ cd frontend
 pnpm exec vite --host 127.0.0.1 --port 5174 --strictPort
 ```
 
+![内置示例模型：六个一键载入的示例卡片与统计信息](docs/model-library-examples.png)
+
 ### 3. 用示例模型验证
+
+最省事的方式是从模型库顶部的「内置示例模型」里点「载入并查看」（Transformer Demo、
+TinyTextModel v1/v2、TinyAttention、TinyMoE、TinyMultimodal）；以下手动上传步骤用于逐项检验：
 
 在模型库页面选择或拖入 [transformer_demo.onnx](examples/transformer/transformer_demo.onnx)，
 名称可填 `Transformer Demo`，然后点击「上传并开始解析」。解析完成后点击「打开结构」：
@@ -282,6 +290,7 @@ Transformer，包含 36 个 ONNX 算子、45 条边、6 个推断模块（其中
 │   │   ├── onnx_worker.py     # 子进程入口
 │   │   └── runner.py          # ONNX 超时与子进程管理
 │   ├── repository.py          # SQLite 元数据与解析状态
+│   ├── example_catalog.py     # 六个内置示例的 slug / 描述 / 统计 / 确定性 model id
 │   ├── service.py             # 上传存储、解析状态机、清理
 │   └── main.py                # FastAPI 应用工厂
 ├── frontend/
@@ -300,6 +309,7 @@ Transformer，包含 36 个 ONNX 算子、45 条边、6 个推断模块（其中
 │   ├── src/components/TracePlaybackPanel.tsx  # 动态演示：运行、历史选择、GSAP 回放
 │   ├── src/components/AnalysisPanel.tsx      # 计算分析：参数、FLOPs、激活、Attention、报告
 │   ├── src/components/WorkspaceToolbar.tsx   # 导出 SVG/PNG/JSON 与保存/恢复工作区
+│   ├── src/components/ExampleShelf.tsx        # 模型库顶部内置示例卡片与一键载入
 │   ├── src/types/trace.ts      # Trace 的 TypeScript 映射
 │   ├── src/visualization/     # 布局
 │   ├── src/stores/            # Zustand 工作区状态
@@ -322,6 +332,8 @@ Transformer，包含 36 个 ONNX 算子、45 条边、6 个推断模块（其中
 | -------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------- |
 | `GET`    | `/api/health`                        | 健康检查                                                                                                |
 | `GET`    | `/api/models`                        | 模型记录列表                                                                                            |
+| `GET`    | `/api/examples`                      | 内置示例目录、summary 与已载入状态（`imported_model_id`）                                               |
+| `POST`   | `/api/examples/{slug}/import`        | 将内置示例复制到数据目录（确定性 id，幂等）；随后调用 `/parse` 即可                                     |
 | `POST`   | `/api/models`                        | `multipart/form-data` 上传 `.onnx`（`file`、可选 `name`、`version`）                                    |
 | `POST`   | `/api/models/pytorch`                | 上传 `code`（`.py`，必需）+ 可选 `config`（`.json`）与 `weights`（`.safetensors` / weights-only `.pt`） |
 | `GET`    | `/api/models/{id}`                   | 单条记录与解析状态                                                                                      |
@@ -357,7 +369,8 @@ pnpm build
 、[tests/e2e/architectures.cjs](tests/e2e/architectures.cjs)（MoE / 多模态 UI 导入）与
 [tests/e2e/trace.cjs](tests/e2e/trace.cjs)（真实前向 Trace、GSAP 回放、刷新后离线回放）、
 [tests/e2e/analysis.cjs](tests/e2e/analysis.cjs)（V0.6 参数 / FLOPs / Attention / 报告下载）与
-[tests/e2e/compare.cjs](tests/e2e/compare.cjs)（V0.7/V1.0 版本对比、2D/3D 差异、导出与恢复）。
+[tests/e2e/compare.cjs](tests/e2e/compare.cjs)（V0.7/V1.0 版本对比、2D/3D 差异、导出与恢复）、
+[tests/e2e/examples.cjs](tests/e2e/examples.cjs)（六个内置示例的一键载入、解析与幂等）。
 它们需要本机已安装 Playwright 和 Chromium；无头模式脚本会启用 SwiftShader WebGL：
 
 ```bash
@@ -371,17 +384,19 @@ node tests/e2e/architectures.cjs
 node tests/e2e/trace.cjs
 node tests/e2e/analysis.cjs
 node tests/e2e/compare.cjs
+node tests/e2e/examples.cjs
 ```
 
 ## 配置
 
-| 变量                              | 默认值                | 说明                                                       |
-| --------------------------------- | --------------------- | ---------------------------------------------------------- |
-| `MODELVIEW_DATA_DIR`              | `backend/data`        | SQLite、模型文件与 IR 的存储目录                           |
-| `MODELVIEW_MAX_UPLOAD_BYTES`      | `134217728`（128 MB） | 单个模型（ONNX 文件或 PyTorch 代码+配置+权重）的总上传上限 |
-| `MODELVIEW_PARSE_TIMEOUT_SECONDS` | `30`                  | 解析子进程超时时间（秒）                                   |
-| `MODELVIEW_LOG_LEVEL`             | `INFO`                | 后端日志级别                                               |
-| `VITE_API_BASE`                   | 空（使用同源 `/api`） | 前后端分开部署时的 API 基础 URL                            |
+| 变量                              | 默认值                  | 说明                                                           |
+| --------------------------------- | ----------------------- | -------------------------------------------------------------- |
+| `MODELVIEW_DATA_DIR`              | `backend/data`          | SQLite、模型文件与 IR 的存储目录                               |
+| `MODELVIEW_MAX_UPLOAD_BYTES`      | `134217728`（128 MB）   | 单个模型（ONNX 文件或 PyTorch 代码+配置+权重）的总上传上限     |
+| `MODELVIEW_PARSE_TIMEOUT_SECONDS` | `30`                    | 解析子进程超时时间（秒）                                       |
+| `MODELVIEW_LOG_LEVEL`             | `INFO`                  | 后端日志级别                                                   |
+| `VITE_API_BASE`                   | 空（使用同源 `/api`）   | 前后端分开部署时的 API 基础 URL                                |
+| `MODELVIEW_BACKEND_URL`           | `http://127.0.0.1:8000` | 启动 Vite dev/preview 时的 `/api` 代理目标（后端端口改变时用） |
 
 ## 设计与边界
 

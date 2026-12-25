@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 
 import { ModelCard } from '../components/ModelCard';
+import { ExampleShelf } from '../components/ExampleShelf';
 import { PyTorchUploadPanel } from '../components/PyTorchUploadPanel';
 import { UploadPanel, type UploadState } from '../components/UploadPanel';
 import {
@@ -208,7 +209,10 @@ export function ModelLibraryPage() {
           <h1 id="library-title">
             模型探索<span>.</span>
           </h1>
-          <p>导入 ONNX 或 PyTorch 模型，在霓虹结构工作台中查看层级、张量、参数和算子连接。</p>
+          <p>
+            导入 ONNX 或 PyTorch 模型，在霓虹结构工作台中查看层级、张量、参数和算子连接；
+            也可以从下方内置示例一键开始。
+          </p>
         </div>
         <div className="nv-hero-stats" aria-label="模型库统计">
           <div>
@@ -229,6 +233,8 @@ export function ModelLibraryPage() {
           </div>
         </div>
       </header>
+
+      <ExampleShelf />
 
       <div className="nv-library-grid">
         <section className="nv-panel nv-collection" aria-labelledby="collection-title">
@@ -295,7 +301,7 @@ export function ModelLibraryPage() {
                 <p>
                   {query
                     ? '换一个关键词，或清除筛选查看全部模型。'
-                    : '从右侧导入 ONNX 或 PyTorch 模型，开始搭建模型结构现场。'}
+                    : '从上方载入一个内置示例，或在右侧导入 ONNX / PyTorch 模型。'}
                 </p>
                 {query ? (
                   <Link to="/library" className="nv-text-link">

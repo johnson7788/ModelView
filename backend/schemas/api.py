@@ -42,6 +42,24 @@ class ModelListResponse(BaseModel):
     total: int
 
 
+class ExampleSummary(BaseModel):
+    slug: str
+    name: str
+    version: str
+    format: str
+    description: str
+    highlights: list[str] = Field(default_factory=list)
+    summary: ModelSummary
+    trace_supported: bool = False
+    imported_model_id: str | None = None
+    imported_parse_status: ParseStatus | None = None
+
+
+class ExampleListResponse(BaseModel):
+    items: list[ExampleSummary]
+    total: int
+
+
 class SourceFile(BaseModel):
     path: str
     language: str

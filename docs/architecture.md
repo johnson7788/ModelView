@@ -36,21 +36,21 @@ POST /api/models/{id}/parse（202） ──► 后台任务 ModelService.parse_m
 定义在 [backend/schemas/model_ir.py](../backend/schemas/model_ir.py)，前端镜像在
 [frontend/src/types/model.ts](../frontend/src/types/model.ts)。
 
-| 字段 | 含义 |
-| --- | --- |
-| `model_id` / `name` / `framework` / `version` | 模型身份与版本 |
-| `nodes[]` | `op`（真实 ONNX 节点）、`module`（结构推断出的语义模块）、`io`（图边界） |
-| `nodes[].parent_id` / `children` | 嵌套模块层级；每个子节点的 `parent_id` 与父节点的 `children` 双向一致 |
-| `edges[]` | 叶级有向数据依赖，保留 `tensor` 名和端口号；模块折叠时由前端做可见端点重映射 |
-| `inputs` / `outputs` | 模型边界张量签名（排除作为权重的 initializer 输入） |
-| `nodes[].inputs` / `outputs` | 带 `dtype`、`shape`、`shape_source`、`role` 的张量签名；`role=parameter` 区分权重 |
-| `nodes[].attributes` | ONNX 算子属性（例如 `axis`、`perm`、`epsilon`） |
-| `nodes[].parameters` | 直接消费的权重总数与权重名；`trainable` 在 ONNX 中为 `null` |
-| `parameters[]` | 全局 initializer 列表：名称、dtype、shape、元素数、消费节点 |
-| `summary` | 节点/模块/边数量、参数量、输入输出数量 |
-| `source` / `layout` | 每个节点的预留扩展点（V0.1 为空）：原始源码位置、布局提示 |
-| `execution` | IR 上的预留运行记录槽位；当前 Trace 单独存为 `traces/<id>.json`，不会与静态属性混写 |
-| `metadata` | 解析器版本、opset、形状推断 warnings 等 |
+| 字段                                          | 含义                                                                                |
+| --------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `model_id` / `name` / `framework` / `version` | 模型身份与版本                                                                      |
+| `nodes[]`                                     | `op`（真实 ONNX 节点）、`module`（结构推断出的语义模块）、`io`（图边界）            |
+| `nodes[].parent_id` / `children`              | 嵌套模块层级；每个子节点的 `parent_id` 与父节点的 `children` 双向一致               |
+| `edges[]`                                     | 叶级有向数据依赖，保留 `tensor` 名和端口号；模块折叠时由前端做可见端点重映射        |
+| `inputs` / `outputs`                          | 模型边界张量签名（排除作为权重的 initializer 输入）                                 |
+| `nodes[].inputs` / `outputs`                  | 带 `dtype`、`shape`、`shape_source`、`role` 的张量签名；`role=parameter` 区分权重   |
+| `nodes[].attributes`                          | ONNX 算子属性（例如 `axis`、`perm`、`epsilon`）                                     |
+| `nodes[].parameters`                          | 直接消费的权重总数与权重名；`trainable` 在 ONNX 中为 `null`                         |
+| `parameters[]`                                | 全局 initializer 列表：名称、dtype、shape、元素数、消费节点                         |
+| `summary`                                     | 节点/模块/边数量、参数量、输入输出数量                                              |
+| `source` / `layout`                           | 每个节点的预留扩展点（V0.1 为空）：原始源码位置、布局提示                           |
+| `execution`                                   | IR 上的预留运行记录槽位；当前 Trace 单独存为 `traces/<id>.json`，不会与静态属性混写 |
+| `metadata`                                    | 解析器版本、opset、形状推断 warnings 等                                             |
 
 **三种数据分开**：结构（节点/边/父子）、静态信息（shape/dtype/属性/参数量）、运行信息
 （`execution`，V0.1 不生成）。静态 Shape 优先采用文件 `value_info`，缺失时才使用 ONNX
@@ -221,6 +221,22 @@ Attention 层 / 头选择与热力图、真实激活（每个 leaf 输出可展�
 Embedding 向量、报告摘要与下载按钮。`docs/analysis-panel.png` 是 4 头 attention_demo 的
 真实采集截图。`examples/attention_demo` 是验证样例（`nn.MultiheadAttention`，4 heads，
 8 tokens，3280 params）。
+
+### 4.3 内置示例目录
+
+[backend/example_catalog.py](../backend/example_catalog.py) 是唯一的内置示例白名单：
+6 个 `ExampleSpec` 记录 slug、仓库内 `examples/<folder>`、显示名/版本、格式、描述、
+高亮标签和期望 `ModelSummary`。对外只暴露 slug，不接受任意路径。`GET /api/examples`
+返回目录、summary、`trace_supported`，并从 `ModelRecord` 查 `imported_model_id` /
+`imported_parse_status`。
+
+`POST /api/examples/{slug}/import` 走 `ModelService.import_example`: 未知 slug → 404
+`EXAMPLE_NOT_FOUND`；已有 `example-<slug>` 记录直接返回（不重复建档）；否则把 examples
+里的 model 文件或 PyTorch 的 model.py/config.json/weights.safetensors 复制到数据目录，
+计算 sha256、检查 `max_upload_bytes`，创建普通 `uploaded` 状态 `ModelRecord`。之后前端调用
+标准 `POST /parse` 并跳转工作区。删除该模型后同一 slug 可重新载入。前端 `ExampleShelf`
+（[ExampleShelf.tsx](../frontend/src/components/ExampleShelf.tsx)）显示六张卡片并调用这两
+个 API；已解析示例按钮改为「打开示例」。E2E `examples.cjs` 验证一键载入→解析→工作区。
 
 ## 5. 前端可见图算法
 

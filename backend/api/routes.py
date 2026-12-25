@@ -6,6 +6,7 @@ from fastapi import APIRouter, BackgroundTasks, File, Form, Request, Response, U
 from starlette.concurrency import run_in_threadpool
 
 from backend.schemas.api import (
+    ExampleListResponse,
     HealthResponse,
     ModelListResponse,
     ModelRecord,
@@ -54,6 +55,17 @@ async def upload_pytorch_model(
     version: Annotated[str | None, Form()] = None,
 ) -> ModelRecord:
     return await _service(request).save_pytorch_upload(code, config, weights, name, version)
+
+
+@router.get("/examples", response_model=ExampleListResponse)
+async def list_examples(request: Request) -> ExampleListResponse:
+    items = _service(request).list_examples()
+    return ExampleListResponse(items=items, total=len(items))
+
+
+@router.post("/examples/{slug}/import", response_model=ModelRecord)
+async def import_example(slug: str, request: Request) -> ModelRecord:
+    return _service(request).import_example(slug)
 
 
 @router.get("/models/{model_id}", response_model=ModelRecord)
