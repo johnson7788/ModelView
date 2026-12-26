@@ -16,7 +16,7 @@ interface PyTorchUploadPanelProps {
   ) => Promise<boolean>;
 }
 
-const FILE_LIMIT_BYTES = 128 * 1024 * 1024;
+const FILE_LIMIT_BYTES = 1024 ** 3;
 
 function fileInputLabel(file: File | null, fallback: string): string {
   return file ? `${file.name} · ${formatBytes(file.size)}` : fallback;
@@ -43,7 +43,7 @@ export function PyTorchUploadPanel({ state, onUpload }: PyTorchUploadPanelProps)
       return;
     }
     if (next.size > FILE_LIMIT_BYTES) {
-      setLocalError('文件超过 128 MB 默认上传上限。');
+      setLocalError('文件超过 1 GB 默认上传上限。');
       return;
     }
     setLocalError(null);

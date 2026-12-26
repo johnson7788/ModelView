@@ -18,7 +18,7 @@ interface UploadPanelProps {
   onUpload: (file: File, name: string, version: string) => Promise<boolean>;
 }
 
-const UPLOAD_LIMIT_BYTES = 128 * 1024 * 1024;
+const UPLOAD_LIMIT_BYTES = 1024 ** 3;
 
 export function UploadPanel({ state, onUpload }: UploadPanelProps) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -44,7 +44,7 @@ export function UploadPanel({ state, onUpload }: UploadPanelProps) {
       return;
     }
     if (next.size > UPLOAD_LIMIT_BYTES) {
-      setLocalError('文件超过 128 MB 默认上传上限。');
+      setLocalError('文件超过 1 GB 默认上传上限。');
       return;
     }
     setLocalError(null);
@@ -163,7 +163,7 @@ export function UploadPanel({ state, onUpload }: UploadPanelProps) {
             <div>
               <strong>拖入 ONNX 文件</strong>
               <span>
-                或 <u>点击选择</u> · 最大 128 MB
+                或 <u>点击选择</u> · 最大 1 GB
               </span>
             </div>
           </>
