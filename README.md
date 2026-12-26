@@ -8,13 +8,13 @@
 
 [English](README.md)　·　[简体中文](README.zh-CN.md)　·　[GitHub Issues](https://github.com/johnson7788/ModelView/issues)
 
-`ONNX`　`PyTorch`　`React Flow`　`Three.js`　`FastAPI`
+`ONNX`　`PyTorch`　`Hugging Face`　`魔塔社区 (ModelScope)`　`React Flow`　`Three.js`　`FastAPI`
 
 ![Transformer Demo](docs/scene-architecture.png)
 
 </div>
 
-Open a Transformer, follow the query and key projections into Softmax, then replay a PyTorch forward pass. Inspect connections in 2D, open modules in 3D, compare versions, and export SVG, PNG or structured JSON. The current UI is in Chinese.
+Open a Transformer, follow the query and key projections into Softmax, then replay a PyTorch forward pass. Inspect connections in 2D, open modules in 3D, compare versions, and export SVG, PNG or structured JSON. You can also import a Hugging Face or 魔塔社区 (ModelScope) repository and inspect its config-derived architecture without downloading weights. The current UI is in Chinese.
 
 ## Dark and light themes
 
@@ -39,15 +39,18 @@ Open the library URL printed by the script (usually http://127.0.0.1:5173/librar
 > [!IMPORTANT]
 > Only load trusted models. PyTorch imports run Python in a subprocess, which is not a security sandbox. Keep the service local. Uploads and traces default to `backend/data`.
 
-## Explore huge models without downloading weights
+## Hugging Face and 魔塔社区 (ModelScope) import
 
-Open the library's **ModelScope 或 Hugging Face 导入** tab and paste a model URL (or an
-`owner/model` id). ModelView reads only `config.json` and, when available, the safetensors index
-to build a labeled **config-derived** architecture: layer count, hidden size, attention heads,
-MoE experts, parameter estimate and checkpoint size. It marks the graph as **CONFIG · no weights**
-and disables real Trace — no settings, model code, or weights are downloaded or executed.
+ModelView supports both **Hugging Face** (`huggingface.co`, with automatic `hf-mirror.com`
+fallback) and **魔塔社区 (ModelScope)** (`modelscope.cn`). Open the library's
+**ModelScope 或 Hugging Face 导入** tab and paste either a model URL or an `owner/model` id.
+ModelView reads only `config.json` and, when available, the safetensors index to build a labeled
+**config-derived** architecture: layer count, hidden size, attention heads, MoE experts,
+parameter estimate and checkpoint size. It marks the graph as **CONFIG · no weights** and
+disables real Trace — no settings, model code, or weights are downloaded or executed.
 
-Try `https://www.modelscope.cn/models/deepseek-ai/DeepSeek-V4.1-Flash-1214`. See
+Try 魔塔社区: `https://www.modelscope.cn/models/deepseek-ai/DeepSeek-V4.1-Flash-1214`, or
+Hugging Face: `https://huggingface.co/deepseek-ai/DeepSeek-V3`. See
 [how it works](docs/hub-architecture-import.md).
 
 ![DeepSeek-V4.1-Flash-1214 config-derived architecture](docs/hub-architecture-import.png)

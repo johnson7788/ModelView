@@ -8,13 +8,13 @@
 
 [English](README.md)　·　[简体中文](README.zh-CN.md)　·　[GitHub Issues](https://github.com/johnson7788/ModelView/issues)
 
-`ONNX`　`PyTorch`　`React Flow`　`Three.js`　`FastAPI`
+`ONNX`　`PyTorch`　`Hugging Face`　`魔塔社区 (ModelScope)`　`React Flow`　`Three.js`　`FastAPI`
 
 ![Transformer Demo](docs/scene-architecture.png)
 
 </div>
 
-打开 Transformer，沿着查询和键的投影找到 Softmax，再逐步回放 PyTorch 的前向计算。用 2D 结构图核对连接，用 3D 视图拆解模块，比较版本差异，并将结果导出为 SVG、PNG 或结构化 JSON。
+打开 Transformer，沿着查询和键的投影找到 Softmax，再逐步回放 PyTorch 的前向计算。用 2D 结构图核对连接，用 3D 视图拆解模块，比较版本差异，并将结果导出为 SVG、PNG 或结构化 JSON。也可以直接导入 Hugging Face 或魔塔社区（ModelScope）的模型仓库，不下载权重查看配置推导架构。
 
 ## 深色与浅色主题
 
@@ -39,14 +39,17 @@ uv sync --locked
 > [!IMPORTANT]
 > 仅导入可信模型。PyTorch 模型会在子进程中执行 Python 代码，子进程不提供安全沙箱。请在本机运行，避免将服务开放到公网。上传文件与执行记录默认保存在 `backend/data`。
 
-## 不下载权重，先看大模型架构
+## Hugging Face 与魔塔社区（ModelScope）导入
 
-模型库的 **ModelScope 或 Hugging Face 导入** 标签页支持模型链接或 `owner/model` repo id。
+ModelView 同时支持 **Hugging Face**（`huggingface.co`，直连失败时自动尝试 `hf-mirror.com`）
+和 **魔塔社区（ModelScope）**（`modelscope.cn`）。在模型库的
+**ModelScope 或 Hugging Face 导入** 标签页中粘贴模型链接或 `owner/model` repo id 即可。
 ModelView 只读取 `config.json` 与可选的 safetensors 索引，生成明确标记为「配置推导 · 未加载权重」
 的逻辑模块图，展示层数、隐藏维度、注意力头、MoE 专家数、参数估算与权重文件大小。没有下载或
 执行建模代码，也不会启用真实 forward Trace。
 
-可以直接试用 `https://www.modelscope.cn/models/deepseek-ai/DeepSeek-V4.1-Flash-1214`。
+可以试用魔塔社区链接 `https://www.modelscope.cn/models/deepseek-ai/DeepSeek-V4.1-Flash-1214`，
+或 Hugging Face 链接 `https://huggingface.co/deepseek-ai/DeepSeek-V3`。
 完整说明见 [Hub 配置推导文档](docs/hub-architecture-import.md)。
 
 ![DeepSeek-V4.1-Flash-1214 配置推导架构](docs/hub-architecture-import.png)
